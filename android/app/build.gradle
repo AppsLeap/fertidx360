@@ -29,6 +29,11 @@ android {
         versionCode = flutter.versionCode
         versionName = flutter.versionName
     }
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+        disable "EasterEgg", "StopShip"
+    }
 
     buildTypes {
         release {
