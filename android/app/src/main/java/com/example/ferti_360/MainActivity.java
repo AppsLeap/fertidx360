@@ -1,4 +1,4 @@
-package com.example.ferti_360;
+package com.appsleap.fertidx360;
 
 import io.flutter.embedding.android.FlutterActivity;
 
