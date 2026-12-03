@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:ferti_360/storage/authentication.dart';
 import 'package:ferti_360/features/appointments/views/main_scaffold.dart';
 
 class OnboardingCompleteView extends StatefulWidget {
@@ -23,37 +23,69 @@ class OnboardingCompleteView extends StatefulWidget {
   });
 
   @override
-  State<OnboardingCompleteView> createState() => _OnboardingCompleteViewState();
+  State<OnboardingCompleteView> createState() =>
+      _OnboardingCompleteViewState();
 }
 
 class _OnboardingCompleteViewState extends State<OnboardingCompleteView> {
   bool _isLoading = false;
 
+  // Diagnostic logging
+  void _log(String message) {
+    debugPrint('[OnboardingCompleteView] $message');
+  }
+
   Future<void> _handleStartJourney(BuildContext context) async {
-  setState(() {
-    _isLoading = true;
-  });
-
-  try {
-    final user = Supabase.instance.client.auth.currentUser;
-
-    if (user != null) {
-      // Insert patient profile using the authenticated user's ID
-      await Supabase.instance.client.from('patient_profiles').upsert({
-        'user_id': user.id,
-        'age': widget.age,
-        'first_day_of_period': widget.firstDayOfPeriod.toIso8601String().split('T')[0],
-        'cycle_length': widget.cycleLength,
-        'period_duration': widget.periodDuration,
-        'selected_symptoms': widget.selectedSymptoms,
-        'categorized_symptoms': widget.categorizedSymptoms,
-        'other_issues': widget.otherIssues,
-      });
-    } else {
-      print('Error: No active user session found during onboarding!');
+    if (_isLoading) {
+      _log('Button click ignored: request already in progress.');
+      return;
     }
 
-    if (mounted) {
+    _log('Start My Journey button clicked.');
+
+    setState(() {
+      _isLoading = true;
+    });
+
+    try {
+      // STEP 1: Save onboarding profile through Authentication service.
+      _log('Step 1: Saving onboarding profile.');
+
+      await Authentication.saveOnboardingProfile(
+        age: widget.age,
+        firstDayOfPeriod: widget.firstDayOfPeriod,
+        cycleLength: widget.cycleLength,
+        periodDuration: widget.periodDuration,
+        selectedSymptoms: widget.selectedSymptoms,
+        categorizedSymptoms: widget.categorizedSymptoms,
+        otherIssues: widget.otherIssues,
+      );
+
+      _log('Step 1 completed: Profile saved.');
+
+      // STEP 2: Fetch the updated profile from Supabase
+      // and cache it securely through the Authentication service.
+      _log('Step 2: Fetching updated profile and caching it.');
+
+      final Map<String, dynamic>? refreshedProfile =
+      await Authentication.fetchAndCacheProfile();
+
+      if (refreshedProfile == null) {
+        _log('Step 2 failed: Refreshed profile is null.');
+        throw Exception('Unable to retrieve your updated profile.');
+      }
+
+      _log('Step 2 completed: Profile refreshed and cached.');
+      _log('Cached profile field count: ${refreshedProfile.length}');
+
+      // STEP 3: Navigate to Dashboard.
+      if (!mounted) {
+        _log('Widget is no longer mounted. Navigation cancelled.');
+        return;
+      }
+
+      _log('Step 3: Navigating to dashboard.');
+
       Navigator.pushAndRemoveUntil(
         context,
         MaterialPageRoute(
@@ -66,26 +98,32 @@ class _OnboardingCompleteViewState extends State<OnboardingCompleteView> {
             otherIssues: widget.otherIssues,
           ),
         ),
-        (route) => false,
+            (route) => false,
       );
-    }
-  } catch (e) {
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Error saving profile: ${e.toString()}'),
-          backgroundColor: Colors.red,
-        ),
-      );
-    }
-  } finally {
-    if (mounted) {
-      setState(() {
-        _isLoading = false;
-      });
+
+      _log('Dashboard navigation completed.');
+    } catch (e, stackTrace) {
+      _log('ERROR: Start My Journey failed: $e');
+      _log('STACK TRACE: $stackTrace');
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Error saving profile: ${e.toString()}'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+        });
+
+        _log('Loading state reset.');
+      }
     }
   }
-}
 
   @override
   Widget build(BuildContext context) {
@@ -164,7 +202,9 @@ class _OnboardingCompleteViewState extends State<OnboardingCompleteView> {
               SizedBox(
                 width: double.infinity,
                 child: ElevatedButton(
-                  onPressed: _isLoading ? null : () => _handleStartJourney(context),
+                  onPressed: _isLoading
+                      ? null
+                      : () => _handleStartJourney(context),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: const Color(0xFFE878B4),
                     foregroundColor: Colors.white,
@@ -176,20 +216,20 @@ class _OnboardingCompleteViewState extends State<OnboardingCompleteView> {
                   ),
                   child: _isLoading
                       ? const SizedBox(
-                          width: 24,
-                          height: 24,
-                          child: CircularProgressIndicator(
-                            color: Colors.white,
-                            strokeWidth: 2,
-                          ),
-                        )
+                    width: 24,
+                    height: 24,
+                    child: CircularProgressIndicator(
+                      color: Colors.white,
+                      strokeWidth: 2,
+                    ),
+                  )
                       : const Text(
-                          'Start My Journey',
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
+                    'Start My Journey',
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
                 ),
               ),
 

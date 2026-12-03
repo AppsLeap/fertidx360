@@ -32,22 +32,79 @@ class MainScaffold extends StatefulWidget {
 class _MainScaffoldState extends State<MainScaffold> {
   int _selectedIndex = 0;
 
+  // ============================================================
+  // LOGGING
+  // ============================================================
+
+  void _log(String message) {
+    debugPrint('[MainScaffold] $message');
+  }
+
+  // ============================================================
+  // NAVIGATION
+  // ============================================================
+
   void _onItemTapped(int index) {
+    _log('Bottom navigation selected: $index');
+
     setState(() {
       _selectedIndex = index;
     });
   }
 
+  // ============================================================
+  // NOTIFICATIONS
+  // ============================================================
+
+  void _openNotifications() {
+    _log('Opening NotificationsView.');
+
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => const NotificationsView(),
+      ),
+    );
+  }
+
+  // ============================================================
+  // PROFILE
+  // ============================================================
+
+  void _openProfile() {
+    _log('Opening ProfileView.');
+
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => const ProfileView(),
+      ),
+    );
+  }
+
+  // ============================================================
+  // BUILD
+  // ============================================================
+
   @override
   Widget build(BuildContext context) {
-    final unreadCount = NotificationProvider.of(context).unreadCount;
+    _log('Building MainScaffold.');
+
+    final int unreadCount =
+        NotificationProvider.of(context).unreadCount;
 
     return Scaffold(
       backgroundColor: Colors.white,
+
+      // ========================================================
+      // APP BAR
+      // ========================================================
+
       appBar: AppBar(
         backgroundColor: Colors.white,
         elevation: 0,
         automaticallyImplyLeading: false,
+
         title: Row(
           children: [
             Image.asset(
@@ -55,7 +112,9 @@ class _MainScaffoldState extends State<MainScaffold> {
               width: 28,
               height: 28,
             ),
+
             const SizedBox(width: 8),
+
             const Text(
               'FertiDx 360',
               style: TextStyle(
@@ -66,7 +125,13 @@ class _MainScaffoldState extends State<MainScaffold> {
             ),
           ],
         ),
+
+        // ======================================================
+        // APP BAR ACTIONS
+        // ======================================================
+
         actions: [
+          // Notifications
           IconButton(
             icon: Stack(
               clipBehavior: Clip.none,
@@ -75,6 +140,7 @@ class _MainScaffoldState extends State<MainScaffold> {
                   Icons.notifications_outlined,
                   color: Color(0xFF2D2D2D),
                 ),
+
                 if (unreadCount > 0)
                   Positioned(
                     right: -4,
@@ -91,7 +157,9 @@ class _MainScaffoldState extends State<MainScaffold> {
                       ),
                       child: Center(
                         child: Text(
-                          unreadCount > 99 ? '99+' : '$unreadCount',
+                          unreadCount > 99
+                              ? '99+'
+                              : '$unreadCount',
                           style: const TextStyle(
                             color: Colors.white,
                             fontSize: 10,
@@ -104,47 +172,60 @@ class _MainScaffoldState extends State<MainScaffold> {
                   ),
               ],
             ),
-            onPressed: () {
-              Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (context) => const NotificationsView(),
-                ),
-              );
-            },
+            onPressed: _openNotifications,
           ),
+
+          // Profile
           IconButton(
             icon: const Icon(
               Icons.account_circle_outlined,
               color: Color(0xFF2D2D2D),
             ),
-            onPressed: () {
-              Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (context) => const ProfileView(),
-                ),
-              );
-            },
+            onPressed: _openProfile,
           ),
         ],
       ),
+
+      // ========================================================
+      // BODY
+      // ========================================================
+
       body: IndexedStack(
         index: _selectedIndex,
         children: [
-          DashboardContent(
-            age: widget.age,
-            firstDayOfPeriod: widget.firstDayOfPeriod,
-            cycleLength: widget.cycleLength,
-          ),
+          // ----------------------------------------------------
+          // DASHBOARD
+          // ----------------------------------------------------
+
+          const DashboardContent(),
+
+          // ----------------------------------------------------
+          // CALENDAR
+          // ----------------------------------------------------
+
           CalendarContent(
             firstDayOfPeriod: widget.firstDayOfPeriod,
             cycleLength: widget.cycleLength,
           ),
+
+          // ----------------------------------------------------
+          // ANALYTICS
+          // ----------------------------------------------------
+
           const AnalyticsContent(),
+
+          // ----------------------------------------------------
+          // APPOINTMENTS / EXPERTS
+          // ----------------------------------------------------
+
           const AppointmentsContent(),
         ],
       ),
+
+      // ========================================================
+      // BOTTOM NAVIGATION
+      // ========================================================
+
       bottomNavigationBar: Container(
         decoration: BoxDecoration(
           boxShadow: [
@@ -164,19 +245,23 @@ class _MainScaffoldState extends State<MainScaffold> {
           unselectedItemColor: const Color(0xFFB0B0B0),
           selectedFontSize: 12,
           unselectedFontSize: 12,
+
           items: const [
             BottomNavigationBarItem(
               icon: Icon(Icons.home),
               label: 'Home',
             ),
+
             BottomNavigationBarItem(
               icon: Icon(Icons.calendar_today),
               label: 'Calendar',
             ),
+
             BottomNavigationBarItem(
               icon: Icon(Icons.show_chart),
               label: 'Charts',
             ),
+
             BottomNavigationBarItem(
               icon: Icon(Icons.school),
               label: 'Experts',

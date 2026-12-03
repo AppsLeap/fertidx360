@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:ferti_360/storage/storage.dart';
 import 'package:ferti_360/features/onboarding/views/role_selection_view.dart'; // Ungaloda path-ku etha maari import kuduthukonga
 
 class ProfileView extends StatefulWidget {
@@ -21,43 +22,29 @@ class _ProfileViewState extends State<ProfileView> {
     _fetchProfileData();
   }
 
-  // Fetch user and patient profile data safely
+  // Load profile information exclusively from local Secure Storage.
   Future<void> _fetchProfileData() async {
     try {
-      final user = Supabase.instance.client.auth.currentUser;
-      if (user == null) {
+      final cachedData = await Storage.getProfileData();
+
+      if (!mounted) return;
+
+      if (cachedData == null || cachedData.isEmpty) {
         setState(() {
-          _errorMessage = 'No user logged in';
+          _errorMessage = 'No profile data found in local storage. Please complete onboarding.';
           _isLoading = false;
         });
         return;
       }
 
-      // 1. Fetch user table data safely using maybeSingle
-      final userData = await Supabase.instance.client
-          .from('users')
-          .select()
-          .eq('id', user.id)
-          .maybeSingle();
-
-      // 2. Fetch patient profiles table data safely using maybeSingle
-      final profileData = await Supabase.instance.client
-          .from('patient_profiles')
-          .select()
-          .eq('user_id', user.id)
-          .maybeSingle();
-
       setState(() {
-        _profileData = {
-          'email': user.email ?? 'N/A',
-          ...?userData,
-          ...?profileData,
-        };
+        _profileData = Map<String, dynamic>.from(cachedData);
         _isLoading = false;
       });
     } catch (e) {
+      if (!mounted) return;
       setState(() {
-        _errorMessage = e.toString();
+        _errorMessage = 'Unable to load profile from local storage: $e';
         _isLoading = false;
       });
     }
@@ -145,7 +132,7 @@ class _ProfileViewState extends State<ProfileView> {
           MaterialPageRoute(
             builder: (context) => const RoleSelectionView(),
           ),
-          (route) => false,
+              (route) => false,
         );
       }
     } catch (e) {
@@ -199,7 +186,7 @@ class _ProfileViewState extends State<ProfileView> {
     final String firstDayOfPeriod = _profileData['first_day_of_period'] ?? '';
     final int cycleLength = _profileData['cycle_length'] ?? 0;
     final int periodDuration = _profileData['period_duration'] ?? 0;
-    
+
     // Parse symptoms safely from JSON / List
     final dynamic rawSymptoms = _profileData['selected_symptoms'];
     List<String> selectedSymptoms = [];
@@ -487,7 +474,7 @@ class _ProfileViewState extends State<ProfileView> {
                         return Chip(
                           label: Text(symptom),
                           backgroundColor:
-                              const Color(0xFF5DADA4).withOpacity(0.15),
+                          const Color(0xFF5DADA4).withOpacity(0.15),
                           labelStyle: const TextStyle(
                             color: Color(0xFF2D2D2D),
                             fontSize: 13,
