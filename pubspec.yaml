@@ -38,6 +38,7 @@ dependencies:
   fl_chart: ^0.66.0
   supabase_flutter: ^2.18.3
   flutter_secure_storage: ^11.2.0
+  flutter_appauth: ^13.2.0
 
 dev_dependencies:
   flutter_test:

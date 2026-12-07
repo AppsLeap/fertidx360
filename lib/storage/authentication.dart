@@ -1,159 +1,215 @@
 
-import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:flutter/foundation.dart';
 
+import 'cognito_auth_service.dart';
 import 'package:ferti_360/storage/storage.dart';
 
-/// Handles Supabase authentication and profile retrieval.
 class Authentication {
   Authentication._();
 
-  static final SupabaseClient _supabase =
-      Supabase.instance.client;
+  // --------------------------------------------------
+  // LOGGING
+  // --------------------------------------------------
 
-  /// Creates a new account or signs in an existing user.
-  static Future<User?> authenticate({
+  static void _log(String message) {
+    debugPrint('[Authentication] $message');
+  }
+
+  // --------------------------------------------------
+  // EMAIL AND PASSWORD AUTHENTICATION
+  // --------------------------------------------------
+
+  static Future<Map<String, dynamic>?> authenticate({
     required String email,
     required String password,
     required String role,
   }) async {
+    _log('Email/password authentication started.');
+    _log('Email: $email');
+    _log('Role: $role');
+
     try {
-      _log('Authentication started.');
+      final bool success =
+      await CognitoAuthService.signInWithEmailAndPassword(
+        email: email,
+        password: password,
+      );
 
-      User? user;
-
-      try {
-        _log('Attempting signup.');
-
-        final AuthResponse response =
-        await _supabase.auth.signUp(
-          email: email,
-          password: password,
-        );
-
-        user = response.user;
-
-        if (user != null) {
-          _log('Signup returned a user.');
-
-          await _createOrUpdateUserRecord(
-            user: user,
-            email: email,
-            role: role,
-          );
-        }
-      } on AuthException catch (signupError) {
-        _log('Signup failed with AuthException.');
-
-        // Attempt login for an existing account.
-        _log('Attempting sign-in.');
-
-        final AuthResponse signinResponse =
-        await _supabase.auth.signInWithPassword(
-          email: email,
-          password: password,
-        );
-
-        user = signinResponse.user;
-
-        if (user != null) {
-          _log('Sign-in successful.');
-        }
-      }
-
-      if (user == null) {
-        _log('Authentication returned no user.');
+      if (!success) {
+        _log('Email/password authentication unsuccessful.');
         return null;
       }
 
-      _log('Authentication completed.');
+      await Storage.saveRole(role);
 
-      return user;
+      _log('Email/password authentication successful.');
+      _log('Cognito tokens received and stored securely.');
+
+      return {
+        'authenticated': true,
+      };
     } catch (e, stackTrace) {
-      _log('Authentication failed: $e');
-      _log('Stack trace: $stackTrace');
-
+      _log('Email/password authentication failed: $e');
+      debugPrintStack(stackTrace: stackTrace);
       rethrow;
     }
   }
 
-  /// Creates or updates the user's account record.
-  static Future<void> _createOrUpdateUserRecord({
-    required User user,
-    required String email,
+  // --------------------------------------------------
+  // GOOGLE AUTHENTICATION
+  // --------------------------------------------------
+
+  static Future<bool> authenticateWithGoogle({
     required String role,
   }) async {
+    _log('Google authentication started.');
+    _log('Role: $role');
+
     try {
-      _log('Upserting users table record.');
+      final bool success =
+      await CognitoAuthService.signInWithGoogle();
 
-      await _supabase.from('users').upsert({
-        'id': user.id,
-        'email': email,
-        'role': role,
-      });
+      if (!success) {
+        _log('Google authentication unsuccessful.');
+        return false;
+      }
 
-      _log('Users table upsert completed.');
+      await Storage.saveRole(role);
+
+      _log('Google authentication successful.');
+      _log('Cognito tokens received and stored securely.');
+
+      return true;
     } catch (e, stackTrace) {
-      _log('Users table upsert failed: $e');
-      _log('Stack trace: $stackTrace');
-
+      _log('Google authentication failed: $e');
+      debugPrintStack(stackTrace: stackTrace);
       rethrow;
     }
   }
 
-  /// Fetches the complete profile from Supabase and caches it.
+  // --------------------------------------------------
+  // AUTHENTICATION STATUS
+  // --------------------------------------------------
+
+  static Future<bool> isLoggedIn() async {
+    try {
+      final bool loggedIn =
+      await CognitoAuthService.isLoggedIn();
+
+      _log('Login status checked: $loggedIn');
+
+      return loggedIn;
+    } catch (e) {
+      _log('Login status check failed: $e');
+      return false;
+    }
+  }
+
+  // --------------------------------------------------
+  // TOKEN RETRIEVAL
+  // --------------------------------------------------
+
+  // Access token
+  static Future<String?> getAccessToken() async {
+    try {
+      final token =
+      await CognitoAuthService.getAccessToken();
+
+      _log(
+        token != null
+            ? 'Access token retrieved.'
+            : 'Access token unavailable.',
+      );
+
+      return token;
+    } catch (e, stackTrace) {
+      _log('Access token retrieval failed: $e');
+      debugPrintStack(stackTrace: stackTrace);
+      rethrow;
+    }
+  }
+
+  // ID token
+  static Future<String?> getIdToken() async {
+    try {
+      final token =
+      await CognitoAuthService.getIdToken();
+
+      _log(
+        token != null
+            ? 'ID token retrieved.'
+            : 'ID token unavailable.',
+      );
+
+      return token;
+    } catch (e, stackTrace) {
+      _log('ID token retrieval failed: $e');
+      debugPrintStack(stackTrace: stackTrace);
+      rethrow;
+    }
+  }
+
+  // Refresh token
+  static Future<String?> getRefreshToken() async {
+    try {
+      final token =
+      await CognitoAuthService.getRefreshToken();
+
+      _log(
+        token != null
+            ? 'Refresh token retrieved.'
+            : 'Refresh token unavailable.',
+      );
+
+      return token;
+    } catch (e, stackTrace) {
+      _log('Refresh token retrieval failed: $e');
+      debugPrintStack(stackTrace: stackTrace);
+      rethrow;
+    }
+  }
+
+  // Retrieve all tokens together.
+  // Do not print or log the returned values.
+  static Future<Map<String, String?>> getAllTokens() async {
+    _log('Retrieving authentication tokens.');
+
+    final accessToken = await getAccessToken();
+    final idToken = await getIdToken();
+    final refreshToken = await getRefreshToken();
+
+    return {
+      'access_token': accessToken,
+      'id_token': idToken,
+      'refresh_token': refreshToken,
+    };
+  }
+
+  // --------------------------------------------------
+  // PROFILE MANAGEMENT
+  // --------------------------------------------------
+
   static Future<Map<String, dynamic>?> fetchAndCacheProfile() async {
     try {
-      _log('Fetching complete profile.');
+      _log('Fetching locally stored profile.');
 
-      final User? user = _supabase.auth.currentUser;
+      final profileData =
+      await Storage.getProfileData();
 
-      if (user == null) {
-        _log('No authenticated user available.');
-        return null;
+      if (profileData == null) {
+        _log('No locally stored profile found.');
+      } else {
+        _log('Profile retrieved successfully.');
       }
-
-      _log('Fetching users table.');
-
-      final Map<String, dynamic>? userData =
-      await _supabase
-          .from('users')
-          .select()
-          .eq('id', user.id)
-          .maybeSingle();
-
-      _log('Fetching patient_profiles table.');
-
-      final Map<String, dynamic>? patientData =
-      await _supabase
-          .from('patient_profiles')
-          .select()
-          .eq('user_id', user.id)
-          .maybeSingle();
-
-      final Map<String, dynamic> profileData = {
-        'email': user.email ?? 'N/A',
-        'auth_user_id': user.id,
-        ...?userData,
-        ...?patientData,
-      };
-
-      _log('Profile data combined.');
-
-      // Delegate local storage to Storage.
-      await Storage.saveProfileData(profileData);
-
-      _log('Profile cached successfully.');
 
       return profileData;
     } catch (e, stackTrace) {
-      _log('Profile fetch failed: $e');
-      _log('Stack trace: $stackTrace');
-
+      _log('Profile retrieval failed: $e');
+      debugPrintStack(stackTrace: stackTrace);
       rethrow;
     }
   }
 
-  /// Saves patient onboarding data to Supabase.
   static Future<void> saveOnboardingProfile({
     required int age,
     required DateTime firstDayOfPeriod,
@@ -163,20 +219,10 @@ class Authentication {
     required Map<String, List<String>> categorizedSymptoms,
     required String otherIssues,
   }) async {
-    _log('Onboarding profile save started.');
+    _log('Saving onboarding profile locally.');
 
     try {
-      final User? user = _supabase.auth.currentUser;
-
-      if (user == null) {
-        _log('Save failed: No authenticated user.');
-        throw Exception('No active user session found.');
-      }
-
-      _log('Authenticated user verified.');
-
-      final Map<String, dynamic> profileData = {
-        'user_id': user.id,
+      final profileData = {
         'age': age,
         'first_day_of_period':
         firstDayOfPeriod.toIso8601String().split('T')[0],
@@ -187,43 +233,47 @@ class Authentication {
         'other_issues': otherIssues,
       };
 
-      _log('Sending onboarding data to patient_profiles.');
-
-      await _supabase
-          .from('patient_profiles')
-          .upsert(profileData, onConflict: 'user_id');
+      await Storage.saveProfileData(profileData);
 
       _log('Onboarding profile saved successfully.');
     } catch (e, stackTrace) {
       _log('Onboarding profile save failed: $e');
-      _log('$stackTrace');
+      debugPrintStack(stackTrace: stackTrace);
       rethrow;
     }
   }
 
-  /// Checks whether the fetched profile contains onboarding data.
   static bool isProfileComplete(
       Map<String, dynamic> profileData,
       ) {
-    final dynamic age = profileData['age'];
-    final dynamic firstDayOfPeriod =
-    profileData['first_day_of_period'];
-    final dynamic cycleLength = profileData['cycle_length'];
-    final dynamic periodDuration =
-    profileData['period_duration'];
+    final bool complete =
+        profileData['age'] != null &&
+            profileData['first_day_of_period'] != null &&
+            profileData['cycle_length'] != null &&
+            profileData['period_duration'] != null;
 
-    final bool isComplete =
-        age != null &&
-            firstDayOfPeriod != null &&
-            cycleLength != null &&
-            periodDuration != null;
+    _log('Profile completion status: $complete');
 
-    _log('Profile completion check: $isComplete');
-
-    return isComplete;
+    return complete;
   }
 
-  static void _log(String message) {
-    print('[Authentication] $message');
+  // --------------------------------------------------
+  // SIGN OUT
+  // --------------------------------------------------
+
+  static Future<void> signOut() async {
+    _log('Sign-out started.');
+
+    try {
+      await CognitoAuthService.signOutLocal();
+
+      await Storage.clearProfileData();
+
+      _log('Local sign-out completed successfully.');
+    } catch (e, stackTrace) {
+      _log('Sign-out failed: $e');
+      debugPrintStack(stackTrace: stackTrace);
+      rethrow;
+    }
   }
 }

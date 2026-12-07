@@ -5,6 +5,7 @@ import 'package:ferti_360/storage/authentication.dart';
 import 'package:ferti_360/features/onboarding/views/onboarding_view.dart';
 import 'package:ferti_360/features/appointments/views/main_scaffold.dart';
 
+
 class AuthSignupView extends StatefulWidget {
   final String role;
 
@@ -39,6 +40,7 @@ class _AuthSignupViewState extends State<AuthSignupView> {
     print('[AuthSignupView] $message');
   }
 
+  // MANUAL EMAIL/PASSWORD SIGN-IN
   Future<void> _handleContinue() async {
     if (!_formKey.currentState!.validate()) {
       _log('Form validation failed.');
@@ -55,9 +57,8 @@ class _AuthSignupViewState extends State<AuthSignupView> {
       final String email = _emailController.text.trim();
       final String password = _passwordController.text.trim();
 
-      _log('Authentication service invoked.');
+      _log('Manual authentication started.');
 
-      // Authentication is handled by Authentication service.
       final user = await Authentication.authenticate(
         email: email,
         password: password,
@@ -70,47 +71,14 @@ class _AuthSignupViewState extends State<AuthSignupView> {
 
       if (!mounted) return;
 
-      _log('Authentication successful.');
+      _log('Manual authentication successful.');
 
-      // Fetch the complete profile from Supabase
-      // and cache it through the Authentication service.
-      final Map<String, dynamic>? profileData =
-      await Authentication.fetchAndCacheProfile();
-
-      if (!mounted) return;
-
-      if (profileData == null) {
-        _log('Profile unavailable. Navigating to onboarding.');
-
-        _navigateToOnboarding();
-        return;
-      }
-
-      // Check profile completion.
-      final bool isComplete =
-      Authentication.isProfileComplete(profileData);
-
-      if (isComplete) {
-        _log('Complete profile detected. Opening dashboard.');
-
-        _navigateToDashboard(profileData);
-      } else {
-        _log('Incomplete profile detected. Opening onboarding.');
-
-        _navigateToOnboarding();
-      }
+      await _handleSuccessfulAuthentication();
     } catch (e, stackTrace) {
-      _log('Authentication flow error: $e');
+      _log('Manual authentication error: $e');
       _log('Stack trace: $stackTrace');
 
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Error: ${e.toString()}'),
-            backgroundColor: Colors.red,
-          ),
-        );
-      }
+      _showError('Error: ${e.toString()}');
     } finally {
       if (mounted) {
         setState(() {
@@ -118,6 +86,82 @@ class _AuthSignupViewState extends State<AuthSignupView> {
         });
       }
     }
+  }
+
+  // GOOGLE SIGN-IN
+  Future<void> _handleGoogleSignIn() async {
+    if (_isLoading) return;
+
+    setState(() {
+      _isLoading = true;
+    });
+
+    try {
+      _log('Google sign-in started.');
+
+      final bool success =
+      await Authentication.authenticateWithGoogle(
+        role: widget.role,
+      );
+
+      if (!mounted) return;
+
+      if (!success) {
+        _showError('Google sign-in was not completed.');
+        return;
+      }
+
+      _log('Google sign-in successful.');
+
+      await _handleSuccessfulAuthentication();
+    } catch (e, stackTrace) {
+      _log('Google sign-in error: $e');
+      _log('Stack trace: $stackTrace');
+
+      _showError('Google sign-in failed: ${e.toString()}');
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+        });
+      }
+    }
+  }
+
+  // COMMON PROFILE CHECK AND NAVIGATION
+  Future<void> _handleSuccessfulAuthentication() async {
+    final Map<String, dynamic>? profileData =
+    await Authentication.fetchAndCacheProfile();
+
+    if (!mounted) return;
+
+    if (profileData == null) {
+      _log('Profile unavailable. Navigating to onboarding.');
+      _navigateToOnboarding();
+      return;
+    }
+
+    final bool isComplete =
+    Authentication.isProfileComplete(profileData);
+
+    if (isComplete) {
+      _log('Complete profile detected. Opening dashboard.');
+      _navigateToDashboard(profileData);
+    } else {
+      _log('Incomplete profile detected. Opening onboarding.');
+      _navigateToOnboarding();
+    }
+  }
+
+  void _showError(String message) {
+    if (!mounted) return;
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        backgroundColor: Colors.red,
+      ),
+    );
   }
 
   void _navigateToOnboarding() {
@@ -227,6 +271,7 @@ class _AuthSignupViewState extends State<AuthSignupView> {
 
                 const SizedBox(height: 36),
 
+                // EMAIL FIELD
                 TextFormField(
                   controller: _emailController,
                   keyboardType: TextInputType.emailAddress,
@@ -264,6 +309,7 @@ class _AuthSignupViewState extends State<AuthSignupView> {
 
                 const SizedBox(height: 16),
 
+                // PASSWORD FIELD
                 TextFormField(
                   controller: _passwordController,
                   obscureText: true,
@@ -297,8 +343,87 @@ class _AuthSignupViewState extends State<AuthSignupView> {
                   },
                 ),
 
-                const SizedBox(height: 32),
+                const SizedBox(height: 20),
 
+                // GOOGLE SIGN-IN BUTTON
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton(
+                    onPressed:
+                    _isLoading ? null : _handleGoogleSignIn,
+                    style: OutlinedButton.styleFrom(
+                      backgroundColor: Colors.white,
+                      foregroundColor: const Color(0xFF2D2D2D),
+                      padding: const EdgeInsets.symmetric(
+                        vertical: 15,
+                      ),
+                      side: const BorderSide(
+                        color: Color(0xFFDADADA),
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    child: _isLoading
+                        ? const SizedBox(
+                      width: 22,
+                      height: 22,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Color(0xFF5DADA4),
+                      ),
+                    )
+                        : Row(
+                      mainAxisAlignment:
+                      MainAxisAlignment.center,
+                      children: [
+                        // Image.asset(
+                        //   'assets/google_logo.png',
+                        //   height: 22,
+                        //   width: 22,
+                        // ),
+                        const SizedBox(width: 12),
+                        const Text(
+                          'Continue with Google',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+
+                const SizedBox(height: 20),
+
+                // OR DIVIDER
+                Row(
+                  children: [
+                    const Expanded(
+                      child: Divider(color: Color(0xFFD0D0D0)),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                      ),
+                      child: Text(
+                        'OR',
+                        style: TextStyle(
+                          color: Colors.grey.shade600,
+                          fontSize: 13,
+                        ),
+                      ),
+                    ),
+                    const Expanded(
+                      child: Divider(color: Color(0xFFD0D0D0)),
+                    ),
+                  ],
+                ),
+
+                const SizedBox(height: 20),
+
+                // MANUAL EMAIL/PASSWORD BUTTON
                 SizedBox(
                   width: double.infinity,
                   child: ElevatedButton(
@@ -343,3 +468,4 @@ class _AuthSignupViewState extends State<AuthSignupView> {
     );
   }
 }
+
