@@ -4,18 +4,24 @@ import 'package:flutter/material.dart';
 import 'package:ferti_360/features/appointments/views/main_scaffold.dart';
 import 'package:ferti_360/features/onboarding/views/role_selection_view.dart';
 import 'package:ferti_360/features/onboarding/views/onboarding_view.dart';
+
 import 'package:ferti_360/core/services/notification_service.dart';
 import 'package:ferti_360/storage/storage.dart';
-import 'package:ferti_360/storage/cognito_auth_service.dart';
-import 'package:ferti_360/storage/authentication.dart';
+import 'package:ferti_360/features/auth/views/login_api_service.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
   final notificationService = NotificationService();
 
-  final bool isLoggedIn =
-  await CognitoAuthService.isLoggedIn();
+  bool isLoggedIn = false;
+
+  try {
+    isLoggedIn = await LoginApiService.isLoggedIn();
+  } catch (e, stackTrace) {
+    debugPrint('[Main] Login status check failed: $e');
+    debugPrintStack(stackTrace: stackTrace);
+  }
 
   runApp(
     MyApp(
@@ -56,8 +62,23 @@ class MyApp extends StatelessWidget {
   }
 }
 
+// --------------------------------------------------
+// MAIN SCAFFOLD LOADER
+// --------------------------------------------------
+
 class MainScaffoldLoader extends StatelessWidget {
   const MainScaffoldLoader({super.key});
+
+  // --------------------------------------------------
+  // PROFILE COMPLETION CHECK
+  // --------------------------------------------------
+
+  bool _isProfileComplete(Map<String, dynamic> data) {
+    return data['age'] != null &&
+        data['first_day_of_period'] != null &&
+        data['cycle_length'] != null &&
+        data['period_duration'] != null;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -75,6 +96,10 @@ class MainScaffoldLoader extends StatelessWidget {
         }
 
         if (snapshot.hasError) {
+          debugPrint(
+            '[Main] Profile loading failed: ${snapshot.error}',
+          );
+
           return const Scaffold(
             body: Center(
               child: Text('Unable to load your profile.'),
@@ -84,8 +109,7 @@ class MainScaffoldLoader extends StatelessWidget {
 
         final data = snapshot.data;
 
-        if (data == null ||
-            !Authentication.isProfileComplete(data)) {
+        if (data == null || !_isProfileComplete(data)) {
           return const OnboardingView();
         }
 
@@ -102,8 +126,7 @@ class MainScaffoldLoader extends StatelessWidget {
               ?.map((item) => item.toString())
               .toList() ??
               [],
-          otherIssues:
-          data['other_issues']?.toString() ?? '',
+          otherIssues: data['other_issues']?.toString() ?? '',
         );
       },
     );

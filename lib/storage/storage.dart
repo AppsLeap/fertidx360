@@ -1,15 +1,40 @@
 
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 class Storage {
   Storage._();
+
+  static const String _idTokenKey = 'cognito_id_token';
 
   static const FlutterSecureStorage _secureStorage =
   FlutterSecureStorage();
 
   static const String _profileKey = 'patient_profile_data';
   static const String _roleKey = 'patient_role';
+
+  static Future<void> saveIdToken(String idToken) async {
+    if (idToken.trim().isEmpty) {
+      throw Exception('Cannot store an empty ID token.');
+    }
+
+    await _secureStorage.write(
+      key: _idTokenKey,
+      value: idToken,
+    );
+
+    debugPrint('[Storage] ID token saved successfully.');
+  }
+
+  static Future<String?> getIdToken() async {
+    return _secureStorage.read(key: _idTokenKey);
+  }
+
+  static Future<void> clearIdToken() async {
+    await _secureStorage.delete(key: _idTokenKey);
+    debugPrint('[Storage] ID token cleared.');
+  }
 
   static Future<void> saveProfileData(
       Map<String, dynamic> profileData,

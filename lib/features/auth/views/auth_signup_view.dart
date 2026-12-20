@@ -1,10 +1,8 @@
 
 import 'package:flutter/material.dart';
-
-import 'package:ferti_360/storage/authentication.dart';
+import 'auth_sign_up_viewmodel.dart';
 import 'package:ferti_360/features/onboarding/views/onboarding_view.dart';
 import 'package:ferti_360/features/appointments/views/main_scaffold.dart';
-
 
 class AuthSignupView extends StatefulWidget {
   final String role;
@@ -19,6 +17,8 @@ class AuthSignupView extends StatefulWidget {
 }
 
 class _AuthSignupViewState extends State<AuthSignupView> {
+  final AuthSignupViewModel _viewModel = AuthSignupViewModel();
+
   final TextEditingController _emailController =
   TextEditingController();
 
@@ -29,6 +29,10 @@ class _AuthSignupViewState extends State<AuthSignupView> {
 
   bool _isLoading = false;
 
+  void _log(String message) {
+    debugPrint('[AuthSignupView] $message');
+  }
+
   @override
   void dispose() {
     _emailController.dispose();
@@ -36,11 +40,6 @@ class _AuthSignupViewState extends State<AuthSignupView> {
     super.dispose();
   }
 
-  void _log(String message) {
-    print('[AuthSignupView] $message');
-  }
-
-  // MANUAL EMAIL/PASSWORD SIGN-IN
   Future<void> _handleContinue() async {
     if (!_formKey.currentState!.validate()) {
       _log('Form validation failed.');
@@ -49,108 +48,67 @@ class _AuthSignupViewState extends State<AuthSignupView> {
 
     if (_isLoading) return;
 
-    setState(() {
-      _isLoading = true;
-    });
+    setState(() => _isLoading = true);
 
     try {
-      final String email = _emailController.text.trim();
-      final String password = _passwordController.text.trim();
-
-      _log('Manual authentication started.');
-
-      final user = await Authentication.authenticate(
-        email: email,
-        password: password,
+      final profileData = await _viewModel.loginWithEmail(
+        email: _emailController.text.trim(),
+        password: _passwordController.text,
         role: widget.role,
       );
 
-      if (user == null) {
-        throw Exception('Authentication returned no user.');
-      }
-
       if (!mounted) return;
 
-      _log('Manual authentication successful.');
-
-      await _handleSuccessfulAuthentication();
+      _handleAuthenticationSuccess(profileData);
     } catch (e, stackTrace) {
-      _log('Manual authentication error: $e');
+      _log('Email authentication error: $e');
       _log('Stack trace: $stackTrace');
 
-      _showError('Error: ${e.toString()}');
+      _showError('Login failed: ${e.toString()}');
     } finally {
       if (mounted) {
-        setState(() {
-          _isLoading = false;
-        });
+        setState(() => _isLoading = false);
       }
     }
   }
 
-  // GOOGLE SIGN-IN
   Future<void> _handleGoogleSignIn() async {
     if (_isLoading) return;
 
-    setState(() {
-      _isLoading = true;
-    });
+    setState(() => _isLoading = true);
 
     try {
-      _log('Google sign-in started.');
-
-      final bool success =
-      await Authentication.authenticateWithGoogle(
+      final profileData = await _viewModel.loginWithGoogle(
         role: widget.role,
       );
 
       if (!mounted) return;
 
-      if (!success) {
-        _showError('Google sign-in was not completed.');
-        return;
-      }
-
-      _log('Google sign-in successful.');
-
-      await _handleSuccessfulAuthentication();
+      _handleAuthenticationSuccess(profileData);
     } catch (e, stackTrace) {
-      _log('Google sign-in error: $e');
+      _log('Google authentication error: $e');
       _log('Stack trace: $stackTrace');
 
       _showError('Google sign-in failed: ${e.toString()}');
     } finally {
       if (mounted) {
-        setState(() {
-          _isLoading = false;
-        });
+        setState(() => _isLoading = false);
       }
     }
   }
 
-  // COMMON PROFILE CHECK AND NAVIGATION
-  Future<void> _handleSuccessfulAuthentication() async {
-    final Map<String, dynamic>? profileData =
-    await Authentication.fetchAndCacheProfile();
-
-    if (!mounted) return;
-
-    if (profileData == null) {
-      _log('Profile unavailable. Navigating to onboarding.');
+  void _handleAuthenticationSuccess(
+      Map<String, dynamic>? profileData,
+      ) {
+    if (profileData == null ||
+        !_viewModel.isProfileComplete(profileData)) {
+      _log('Incomplete or unavailable profile. Opening onboarding.');
       _navigateToOnboarding();
       return;
     }
 
-    final bool isComplete =
-    Authentication.isProfileComplete(profileData);
-
-    if (isComplete) {
-      _log('Complete profile detected. Opening dashboard.');
-      _navigateToDashboard(profileData);
-    } else {
-      _log('Incomplete profile detected. Opening onboarding.');
-      _navigateToOnboarding();
-    }
+    _log('Complete profile detected. Opening dashboard.');
+    _navigateToDashboard(profileData);
   }
 
   void _showError(String message) {
@@ -168,23 +126,23 @@ class _AuthSignupViewState extends State<AuthSignupView> {
     Navigator.pushAndRemoveUntil(
       context,
       MaterialPageRoute(
-        builder: (context) => const OnboardingView(),
+        builder: (_) => const OnboardingView(),
       ),
           (route) => false,
     );
   }
 
-  void _navigateToDashboard(
-      Map<String, dynamic> profileData,
-      ) {
+  void _navigateToDashboard(Map<String, dynamic> profileData) {
     final int age = _toInt(profileData['age'], 25);
 
     final DateTime firstDayOfPeriod = _toDate(
       profileData['first_day_of_period'],
     );
 
-    final int cycleLength =
-    _toInt(profileData['cycle_length'], 28);
+    final int cycleLength = _toInt(
+      profileData['cycle_length'],
+      28,
+    );
 
     final List<String> selectedSymptoms =
     _toStringList(profileData['selected_symptoms']);
@@ -195,7 +153,7 @@ class _AuthSignupViewState extends State<AuthSignupView> {
     Navigator.pushAndRemoveUntil(
       context,
       MaterialPageRoute(
-        builder: (context) => MainScaffold(
+        builder: (_) => MainScaffold(
           age: age,
           firstDayOfPeriod: firstDayOfPeriod,
           cycleLength: cycleLength,
@@ -209,7 +167,6 @@ class _AuthSignupViewState extends State<AuthSignupView> {
 
   int _toInt(dynamic value, int fallback) {
     if (value is int) return value;
-
     if (value is num) return value.toInt();
 
     return int.tryParse(value?.toString() ?? '') ?? fallback;
@@ -221,8 +178,8 @@ class _AuthSignupViewState extends State<AuthSignupView> {
     if (value != null) {
       try {
         return DateTime.parse(value.toString());
-      } catch (_) {
-        _log('Date parsing failed. Using fallback date.');
+      } catch (e) {
+        _log('Date parsing failed: $e');
       }
     }
 
@@ -243,7 +200,7 @@ class _AuthSignupViewState extends State<AuthSignupView> {
       backgroundColor: const Color(0xFFF5F5F0),
       body: SafeArea(
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 24.0),
+          padding: const EdgeInsets.symmetric(horizontal: 24),
           child: Form(
             key: _formKey,
             child: Column(
@@ -271,7 +228,6 @@ class _AuthSignupViewState extends State<AuthSignupView> {
 
                 const SizedBox(height: 36),
 
-                // EMAIL FIELD
                 TextFormField(
                   controller: _emailController,
                   keyboardType: TextInputType.emailAddress,
@@ -290,8 +246,7 @@ class _AuthSignupViewState extends State<AuthSignupView> {
                       borderRadius: BorderRadius.circular(12),
                       borderSide: BorderSide.none,
                     ),
-                    contentPadding:
-                    const EdgeInsets.symmetric(
+                    contentPadding: const EdgeInsets.symmetric(
                       horizontal: 16,
                       vertical: 16,
                     ),
@@ -309,7 +264,6 @@ class _AuthSignupViewState extends State<AuthSignupView> {
 
                 const SizedBox(height: 16),
 
-                // PASSWORD FIELD
                 TextFormField(
                   controller: _passwordController,
                   obscureText: true,
@@ -328,8 +282,7 @@ class _AuthSignupViewState extends State<AuthSignupView> {
                       borderRadius: BorderRadius.circular(12),
                       borderSide: BorderSide.none,
                     ),
-                    contentPadding:
-                    const EdgeInsets.symmetric(
+                    contentPadding: const EdgeInsets.symmetric(
                       horizontal: 16,
                       vertical: 16,
                     ),
@@ -345,7 +298,6 @@ class _AuthSignupViewState extends State<AuthSignupView> {
 
                 const SizedBox(height: 20),
 
-                // GOOGLE SIGN-IN BUTTON
                 SizedBox(
                   width: double.infinity,
                   child: OutlinedButton(
@@ -354,9 +306,7 @@ class _AuthSignupViewState extends State<AuthSignupView> {
                     style: OutlinedButton.styleFrom(
                       backgroundColor: Colors.white,
                       foregroundColor: const Color(0xFF2D2D2D),
-                      padding: const EdgeInsets.symmetric(
-                        vertical: 15,
-                      ),
+                      padding: const EdgeInsets.symmetric(vertical: 15),
                       side: const BorderSide(
                         color: Color(0xFFDADADA),
                       ),
@@ -373,35 +323,24 @@ class _AuthSignupViewState extends State<AuthSignupView> {
                         color: Color(0xFF5DADA4),
                       ),
                     )
-                        : Row(
-                      mainAxisAlignment:
-                      MainAxisAlignment.center,
-                      children: [
-                        // Image.asset(
-                        //   'assets/google_logo.png',
-                        //   height: 22,
-                        //   width: 22,
-                        // ),
-                        const SizedBox(width: 12),
-                        const Text(
-                          'Continue with Google',
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
+                        : const Text(
+                      'Continue with Google',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ),
                 ),
 
                 const SizedBox(height: 20),
 
-                // OR DIVIDER
                 Row(
                   children: [
                     const Expanded(
-                      child: Divider(color: Color(0xFFD0D0D0)),
+                      child: Divider(
+                        color: Color(0xFFD0D0D0),
+                      ),
                     ),
                     Padding(
                       padding: const EdgeInsets.symmetric(
@@ -416,14 +355,15 @@ class _AuthSignupViewState extends State<AuthSignupView> {
                       ),
                     ),
                     const Expanded(
-                      child: Divider(color: Color(0xFFD0D0D0)),
+                      child: Divider(
+                        color: Color(0xFFD0D0D0),
+                      ),
                     ),
                   ],
                 ),
 
                 const SizedBox(height: 20),
 
-                // MANUAL EMAIL/PASSWORD BUTTON
                 SizedBox(
                   width: double.infinity,
                   child: ElevatedButton(
@@ -432,9 +372,7 @@ class _AuthSignupViewState extends State<AuthSignupView> {
                     style: ElevatedButton.styleFrom(
                       backgroundColor: const Color(0xFF5DADA4),
                       foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(
-                        vertical: 16,
-                      ),
+                      padding: const EdgeInsets.symmetric(vertical: 16),
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(12),
                       ),
@@ -468,4 +406,3 @@ class _AuthSignupViewState extends State<AuthSignupView> {
     );
   }
 }
-

@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
-import 'package:ferti_360/storage/authentication.dart';
 import 'package:ferti_360/features/appointments/views/main_scaffold.dart';
+import 'onboarding_complete_viewmodel.dart';
 
 class OnboardingCompleteView extends StatefulWidget {
   final int age;
@@ -29,29 +29,27 @@ class OnboardingCompleteView extends StatefulWidget {
 
 class _OnboardingCompleteViewState extends State<OnboardingCompleteView> {
   bool _isLoading = false;
+  final OnboardingCompleteViewModel _viewModel =
+  OnboardingCompleteViewModel();
 
   // Diagnostic logging
   void _log(String message) {
     debugPrint('[OnboardingCompleteView] $message');
   }
 
+
   Future<void> _handleStartJourney(BuildContext context) async {
-    if (_isLoading) {
-      _log('Button click ignored: request already in progress.');
-      return;
-    }
+    if (_isLoading) return;
 
     _log('Start My Journey button clicked.');
 
-    setState(() {
-      _isLoading = true;
-    });
+    setState(() => _isLoading = true);
 
     try {
-      // STEP 1: Save onboarding profile through Authentication service.
+      // STEP 1: Save onboarding profile.
       _log('Step 1: Saving onboarding profile.');
 
-      await Authentication.saveOnboardingProfile(
+      await _viewModel.saveOnboardingProfile(
         age: widget.age,
         firstDayOfPeriod: widget.firstDayOfPeriod,
         cycleLength: widget.cycleLength,
@@ -63,33 +61,15 @@ class _OnboardingCompleteViewState extends State<OnboardingCompleteView> {
 
       _log('Step 1 completed: Profile saved.');
 
-      // STEP 2: Fetch the updated profile from Supabase
-      // and cache it securely through the Authentication service.
-      _log('Step 2: Fetching updated profile and caching it.');
+      if (!mounted) return;
 
-      final Map<String, dynamic>? refreshedProfile =
-      await Authentication.fetchAndCacheProfile();
-
-      if (refreshedProfile == null) {
-        _log('Step 2 failed: Refreshed profile is null.');
-        throw Exception('Unable to retrieve your updated profile.');
-      }
-
-      _log('Step 2 completed: Profile refreshed and cached.');
-      _log('Cached profile field count: ${refreshedProfile.length}');
-
-      // STEP 3: Navigate to Dashboard.
-      if (!mounted) {
-        _log('Widget is no longer mounted. Navigation cancelled.');
-        return;
-      }
-
-      _log('Step 3: Navigating to dashboard.');
+      // STEP 2: Navigate to Dashboard.
+      _log('Step 2: Navigating to dashboard.');
 
       Navigator.pushAndRemoveUntil(
         context,
         MaterialPageRoute(
-          builder: (context) => MainScaffold(
+          builder: (_) => MainScaffold(
             age: widget.age,
             firstDayOfPeriod: widget.firstDayOfPeriod,
             cycleLength: widget.cycleLength,
@@ -109,18 +89,14 @@ class _OnboardingCompleteViewState extends State<OnboardingCompleteView> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Error saving profile: ${e.toString()}'),
+            content: Text('Error saving profile: $e'),
             backgroundColor: Colors.red,
           ),
         );
       }
     } finally {
       if (mounted) {
-        setState(() {
-          _isLoading = false;
-        });
-
-        _log('Loading state reset.');
+        setState(() => _isLoading = false);
       }
     }
   }
