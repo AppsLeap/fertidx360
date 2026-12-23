@@ -33,9 +33,8 @@ class CycleCalculator {
       return 1;
     }
 
-    return (elapsedDays % cycleLength) + 1;
+    return elapsedDays + 1;
   }
-
   static DateTime calculateNextPeriod({
     required DateTime firstDayOfPeriod,
     required int cycleLength,
@@ -44,20 +43,9 @@ class CycleCalculator {
       throw ArgumentError('Cycle length must be greater than zero.');
     }
 
-    final DateTime today = normalizeDate(DateTime.now());
     final DateTime startDate = normalizeDate(firstDayOfPeriod);
 
-    final int elapsedDays = today.difference(startDate).inDays;
-
-    if (elapsedDays < 0) {
-      return startDate.add(Duration(days: cycleLength));
-    }
-
-    final int completedCycles = elapsedDays ~/ cycleLength;
-
-    return startDate.add(
-      Duration(days: (completedCycles + 1) * cycleLength),
-    );
+    return startDate.add(Duration(days: cycleLength));
   }
 
   static String getPhase(int cycleDay) {
@@ -427,6 +415,15 @@ class _DashboardContentState extends State<DashboardContent> {
   // ============================================================
 
   Widget _buildNextPeriodCard() {
+    final DateTime today =
+    CycleCalculator.normalizeDate(DateTime.now());
+
+    final DateTime expectedDate =
+    CycleCalculator.normalizeDate(_nextPeriod!);
+
+    final int daysOverdue =
+        today.difference(expectedDate).inDays;
+
     return Expanded(
       child: Container(
         padding: const EdgeInsets.all(16),
@@ -449,7 +446,7 @@ class _DashboardContentState extends State<DashboardContent> {
             const SizedBox(height: 12),
 
             const Text(
-              'Predicted\nNext\nPeriod',
+              'Predicted\nNext Period',
               textAlign: TextAlign.center,
               style: TextStyle(
                 fontSize: 12,
@@ -464,11 +461,43 @@ class _DashboardContentState extends State<DashboardContent> {
               _formatDate(_nextPeriod!),
               textAlign: TextAlign.center,
               style: const TextStyle(
-                fontSize: 16,
+                fontSize: 18,
                 fontWeight: FontWeight.w700,
                 color: Color(0xFF2D2D2D),
               ),
             ),
+
+            // Show overdue information
+            if (daysOverdue > 0) ...[
+              const SizedBox(height: 12),
+
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 8,
+                  vertical: 10,
+                ),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFFE5E5),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Column(
+                  children: [
+                    const SizedBox(height: 4),
+
+                    Text(
+                      '$daysOverdue days Delayed',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFFD9534F),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ],
         ),
       ),

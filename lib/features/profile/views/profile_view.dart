@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
-import 'package:ferti_360/storage/storage.dart';
-import 'package:ferti_360/features/onboarding/views/role_selection_view.dart'; // Ungaloda path-ku etha maari import kuduthukonga
+import 'package:ferti_360/features/onboarding/views/role_selection_view.dart';
+import 'profile_viewmodel.dart';
 
 class ProfileView extends StatefulWidget {
   const ProfileView({super.key});
@@ -11,230 +10,106 @@ class ProfileView extends StatefulWidget {
 }
 
 class _ProfileViewState extends State<ProfileView> {
-  bool _isLoading = true;
-  Map<String, dynamic> _profileData = {};
-  String _errorMessage = '';
-  final String _currentPassword = '••••••••'; // Default mask for security
+  static const Color _teal = Color(0xFF5DADA4);
+  static const Color _background = Color(0xFFF5F5F0);
+
+  late final ProfileViewModel _viewModel;
 
   @override
   void initState() {
     super.initState();
-    _fetchProfileData();
+    _viewModel = ProfileViewModel()..loadProfile();
   }
 
-  // Load profile information exclusively from local Secure Storage.
-  Future<void> _fetchProfileData() async {
-    try {
-      final cachedData = await Storage.getProfileData();
-
-      if (!mounted) return;
-
-      if (cachedData == null || cachedData.isEmpty) {
-        setState(() {
-          _errorMessage = 'No profile data found in local storage. Please complete onboarding.';
-          _isLoading = false;
-        });
-        return;
-      }
-
-      setState(() {
-        _profileData = Map<String, dynamic>.from(cachedData);
-        _isLoading = false;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _errorMessage = 'Unable to load profile from local storage: $e';
-        _isLoading = false;
-      });
-    }
+  @override
+  void dispose() {
+    _viewModel.dispose();
+    super.dispose();
   }
 
-  String _formatDate(String? dateStr) {
-    if (dateStr == null || dateStr.isEmpty) return 'N/A';
-    try {
-      final date = DateTime.parse(dateStr);
-      return '${date.day.toString().padLeft(2, '0')}-${date.month.toString().padLeft(2, '0')}-${date.year}';
-    } catch (_) {
-      return dateStr;
-    }
-  }
-
-  void _showChangePasswordDialog() {
-    final TextEditingController passwordController = TextEditingController();
-
-    showDialog(
-      context: context,
-      builder: (context) {
-        return AlertDialog(
-          title: const Text('Change Password'),
-          content: TextField(
-            controller: passwordController,
-            obscureText: true,
-            decoration: const InputDecoration(
-              labelText: 'New Password',
-              border: OutlineInputBorder(),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Cancel'),
-            ),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF5DADA4),
-                foregroundColor: Colors.white,
-              ),
-              onPressed: () async {
-                if (passwordController.text.trim().isNotEmpty) {
-                  try {
-                    await Supabase.instance.client.auth.updateUser(
-                      UserAttributes(password: passwordController.text.trim()),
-                    );
-                    if (mounted) {
-                      Navigator.pop(context);
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                            content: Text('Password updated successfully!')),
-                      );
-                    }
-                  } catch (e) {
-                    if (mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text('Error: ${e.toString()}'),
-                          backgroundColor: Colors.red,
-                        ),
-                      );
-                    }
-                  }
-                }
-              },
-              child: const Text('Save'),
-            ),
-          ],
-        );
-      },
-    );
-  }
-
-  // Logout function to clear session and navigate to RoleSelectionView
   Future<void> _handleLogout() async {
-    try {
-      // 1. Sign out from Supabase
-      await Supabase.instance.client.auth.signOut();
+    final error = await _viewModel.logout();
+    if (!mounted) return;
 
-      if (mounted) {
-        // 2. Navigate to RoleSelectionView and clear all previous routes
-        Navigator.pushAndRemoveUntil(
-          context,
-          MaterialPageRoute(
-            builder: (context) => const RoleSelectionView(),
-          ),
-              (route) => false,
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Error logging out: ${e.toString()}'),
-            backgroundColor: Colors.red,
-          ),
-        );
-      }
+    if (error != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(error), backgroundColor: Colors.red),
+      );
+      return;
     }
+
+    // Session and local storage are cleared: drop every previous route.
+    Navigator.pushAndRemoveUntil(
+      context,
+      MaterialPageRoute(builder: (_) => const RoleSelectionView()),
+          (route) => false,
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_isLoading) {
-      return Scaffold(
-        backgroundColor: const Color(0xFFF5F5F0),
-        appBar: AppBar(
-          backgroundColor: Colors.white,
-          elevation: 0,
-          title: const Text('Profile'),
-        ),
-        body: const Center(
-          child: CircularProgressIndicator(color: Color(0xFF5DADA4)),
-        ),
-      );
-    }
-
-    if (_errorMessage.isNotEmpty) {
-      return Scaffold(
-        backgroundColor: const Color(0xFFF5F5F0),
-        appBar: AppBar(
-          backgroundColor: Colors.white,
-          elevation: 0,
-          title: const Text('Profile'),
-        ),
-        body: Center(
-          child: Text(
-            'Error loading profile: $_errorMessage',
-            style: const TextStyle(color: Colors.red),
-          ),
-        ),
-      );
-    }
-
-    final String email = _profileData['email'] ?? 'N/A';
-    final String role = _profileData['role'] ?? 'Patient';
-    final int age = _profileData['age'] ?? 0;
-    final String firstDayOfPeriod = _profileData['first_day_of_period'] ?? '';
-    final int cycleLength = _profileData['cycle_length'] ?? 0;
-    final int periodDuration = _profileData['period_duration'] ?? 0;
-
-    // Parse symptoms safely from JSON / List
-    final dynamic rawSymptoms = _profileData['selected_symptoms'];
-    List<String> selectedSymptoms = [];
-    if (rawSymptoms is List) {
-      selectedSymptoms = rawSymptoms.map((e) => e.toString()).toList();
-    }
-
-    final dynamic rawCategorized = _profileData['categorized_symptoms'];
-    Map<String, List<String>> categorizedSymptoms = {};
-    if (rawCategorized is Map) {
-      rawCategorized.forEach((key, value) {
-        if (value is List) {
-          categorizedSymptoms[key.toString()] = value.map((e) => e.toString()).toList();
+    return ListenableBuilder(
+      listenable: _viewModel,
+      builder: (context, _) {
+        if (_viewModel.isLoading) {
+          return Scaffold(
+            backgroundColor: _background,
+            appBar: _simpleAppBar(),
+            body: const Center(
+              child: CircularProgressIndicator(color: _teal),
+            ),
+          );
         }
-      });
-    }
 
-    final String otherIssues = _profileData['other_issues'] ?? '';
+        final profile = _viewModel.profile;
+        if (_viewModel.hasError || profile == null) {
+          return Scaffold(
+            backgroundColor: _background,
+            appBar: _simpleAppBar(),
+            body: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Text(
+                  _viewModel.errorMessage,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: Colors.red),
+                ),
+              ),
+            ),
+          );
+        }
 
-    final bool hasCategorizedData = categorizedSymptoms.values.any((list) => list.isNotEmpty);
-    final bool hasFlatData = selectedSymptoms.isNotEmpty;
+        return _buildProfile(profile);
+      },
+    );
+  }
 
+  AppBar _simpleAppBar() => AppBar(
+    backgroundColor: Colors.white,
+    elevation: 0,
+    title: const Text('Profile'),
+  );
+
+  Widget _buildProfile(ProfileData profile) {
     return Scaffold(
-      backgroundColor: const Color(0xFFF5F5F0),
+      backgroundColor: _background,
       appBar: AppBar(
         backgroundColor: Colors.white,
         elevation: 0,
         leading: IconButton(
-          icon: const Icon(
-            Icons.arrow_back,
-            color: Color(0xFF2D2D2D),
-          ),
+          icon: const Icon(Icons.arrow_back, color: Color(0xFF2D2D2D)),
           onPressed: () => Navigator.pop(context),
         ),
         title: Row(
           children: [
-            Image.asset(
-              'assets/logo.png',
-              width: 28,
-              height: 28,
-            ),
+            Image.asset('assets/logo.png', width: 28, height: 28),
             const SizedBox(width: 8),
             const Text(
               'FertiDx 360',
               style: TextStyle(
                 fontSize: 18,
                 fontWeight: FontWeight.w600,
-                color: Color(0xFF5DADA4),
+                color: _teal,
               ),
             ),
           ],
@@ -243,31 +118,25 @@ class _ProfileViewState extends State<ProfileView> {
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(24.0),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.center,
           children: [
             const SizedBox(height: 10),
-            // Profile Avatar
             Container(
               width: 90,
               height: 90,
               decoration: BoxDecoration(
-                color: const Color(0xFF5DADA4).withOpacity(0.1),
+                color: _teal.withValues(alpha: 0.1),
                 shape: BoxShape.circle,
-                border: Border.all(
-                  color: const Color(0xFF5DADA4),
-                  width: 2,
-                ),
+                border: Border.all(color: _teal, width: 2),
               ),
               child: const Icon(
                 Icons.person_outline_rounded,
                 size: 50,
-                color: Color(0xFF5DADA4),
+                color: _teal,
               ),
             ),
             const SizedBox(height: 12),
-
             Text(
-              email,
+              profile.email,
               style: const TextStyle(
                 fontSize: 16,
                 fontWeight: FontWeight.w600,
@@ -275,8 +144,6 @@ class _ProfileViewState extends State<ProfileView> {
               ),
             ),
             const SizedBox(height: 6),
-
-            // Role Badge
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
               decoration: BoxDecoration(
@@ -284,7 +151,7 @@ class _ProfileViewState extends State<ProfileView> {
                 borderRadius: BorderRadius.circular(20),
               ),
               child: Text(
-                role,
+                profile.role,
                 style: const TextStyle(
                   color: Colors.white,
                   fontWeight: FontWeight.w600,
@@ -294,227 +161,96 @@ class _ProfileViewState extends State<ProfileView> {
             ),
             const SizedBox(height: 24),
 
-            // Account Information
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(20),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(16),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withOpacity(0.05),
-                    blurRadius: 10,
-                    offset: const Offset(0, 2),
-                  ),
-                ],
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'Account Information',
-                    style: TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w700,
-                      color: Color(0xFF2D2D2D),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  _buildInfoRow(
-                      Icons.email_outlined, 'Email / Username', email),
-                  const Divider(height: 24, color: Color(0xFFE0E0E0)),
-                  Row(
-                    children: [
-                      const Icon(Icons.lock_outline,
-                          color: Color(0xFF5DADA4), size: 22),
-                      const SizedBox(width: 14),
-                      const Expanded(
-                        child: Text(
-                          'Password',
-                          style: TextStyle(
-                            fontSize: 15,
-                            color: Color(0xFF7A7A7A),
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ),
-                      Text(
-                        _currentPassword,
-                        style: const TextStyle(
-                          fontSize: 15,
-                          color: Color(0xFF2D2D2D),
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      IconButton(
-                        icon: const Icon(Icons.edit,
-                            size: 18, color: Color(0xFF5DADA4)),
-                        onPressed: _showChangePasswordDialog,
-                        tooltip: 'Change Password',
-                      ),
-                    ],
-                  ),
-                ],
-              ),
+            _card(
+              title: 'Account Information',
+              children: [
+                _buildInfoRow(
+                  Icons.email_outlined,
+                  'Email / Username',
+                  profile.email,
+                ),
+              ],
             ),
-
             const SizedBox(height: 20),
 
-            // Health & Cycle Info
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(20),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(16),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withOpacity(0.05),
-                    blurRadius: 10,
-                    offset: const Offset(0, 2),
-                  ),
-                ],
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'Health & Cycle Profile',
-                    style: TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w700,
-                      color: Color(0xFF2D2D2D),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  _buildInfoRow(
-                      Icons.cake_outlined, 'Age', '$age Years'),
-                  const Divider(height: 24, color: Color(0xFFE0E0E0)),
-                  _buildInfoRow(
-                      Icons.calendar_today_outlined,
-                      'Last Period Start',
-                      _formatDate(firstDayOfPeriod)),
-                  const Divider(height: 24, color: Color(0xFFE0E0E0)),
-                  _buildInfoRow(Icons.refresh_rounded, 'Avg. Cycle Length',
-                      '$cycleLength Days'),
-                  const Divider(height: 24, color: Color(0xFFE0E0E0)),
-                  _buildInfoRow(Icons.access_time_rounded,
-                      'Avg. Period Duration', '$periodDuration Days'),
-                ],
-              ),
+            _card(
+              title: 'Health & Cycle Profile',
+              children: [
+                _buildInfoRow(Icons.cake_outlined, 'Age', '${profile.age} Years'),
+                _divider(),
+                _buildInfoRow(
+                  Icons.calendar_today_outlined,
+                  'Last Period Start',
+                  profile.lastPeriodStart,
+                ),
+                _divider(),
+                _buildInfoRow(
+                  Icons.refresh_rounded,
+                  'Avg. Cycle Length',
+                  '${profile.cycleLength} Days',
+                ),
+                _divider(),
+                _buildInfoRow(
+                  Icons.access_time_rounded,
+                  'Avg. Period Duration',
+                  '${profile.periodDuration} Days',
+                ),
+              ],
             ),
-
             const SizedBox(height: 20),
 
-            // Symptoms & Other Issues Categorized Card
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(20),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(16),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withOpacity(0.05),
-                    blurRadius: 10,
-                    offset: const Offset(0, 2),
-                  ),
-                ],
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
+            _card(
+              title: 'Selected Symptoms & Notes',
+              children: [
+                if (!profile.hasSymptoms)
                   const Text(
-                    'Selected Symptoms & Notes',
+                    'No symptoms selected',
+                    style: TextStyle(color: Color(0xFF7A7A7A), fontSize: 14),
+                  )
+                else if (profile.hasGroupedSymptoms)
+                  for (final group in profile.symptomGroups) ...[
+                    _buildCategoryGroup(group),
+                    const SizedBox(height: 12),
+                  ]
+                else
+                  _chipWrap(profile.selectedSymptoms, 0.15),
+                if (profile.otherIssues.isNotEmpty) ...[
+                  const SizedBox(height: 16),
+                  const Text(
+                    'Other Issues / Notes:',
                     style: TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w700,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF5A5A5A),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    profile.otherIssues,
+                    style: const TextStyle(
+                      fontSize: 14,
                       color: Color(0xFF2D2D2D),
                     ),
                   ),
-                  const SizedBox(height: 16),
-
-                  if (!hasCategorizedData && !hasFlatData)
-                    const Text(
-                      'No symptoms selected',
-                      style: TextStyle(color: Color(0xFF7A7A7A), fontSize: 14),
-                    )
-                  else if (hasCategorizedData) ...[
-                    if ((categorizedSymptoms['Pre-Menstrual'] ?? [])
-                        .isNotEmpty) ...[
-                      _buildCategoryGroup(
-                        'Before Menstruation (Pre-Menstrual)',
-                        categorizedSymptoms['Pre-Menstrual']!,
-                      ),
-                      const SizedBox(height: 12),
-                    ],
-                    if ((categorizedSymptoms['During Menstruation'] ?? [])
-                        .isNotEmpty) ...[
-                      _buildCategoryGroup(
-                        'During Menstruation',
-                        categorizedSymptoms['During Menstruation']!,
-                      ),
-                      const SizedBox(height: 12),
-                    ],
-                    if ((categorizedSymptoms['Post-Menstrual'] ?? [])
-                        .isNotEmpty) ...[
-                      _buildCategoryGroup(
-                        'After Menstruation (Post-Menstrual)',
-                        categorizedSymptoms['Post-Menstrual']!,
-                      ),
-                      const SizedBox(height: 12),
-                    ],
-                  ] else ...[
-                    Wrap(
-                      spacing: 6.0,
-                      runSpacing: 6.0,
-                      children: selectedSymptoms.map((symptom) {
-                        return Chip(
-                          label: Text(symptom),
-                          backgroundColor:
-                          const Color(0xFF5DADA4).withOpacity(0.15),
-                          labelStyle: const TextStyle(
-                            color: Color(0xFF2D2D2D),
-                            fontSize: 13,
-                          ),
-                        );
-                      }).toList(),
-                    ),
-                  ],
-
-                  if (otherIssues.isNotEmpty) ...[
-                    const SizedBox(height: 16),
-                    const Text(
-                      'Other Issues / Notes:',
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                        color: Color(0xFF5A5A5A),
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      otherIssues,
-                      style: const TextStyle(
-                        fontSize: 14,
-                        color: Color(0xFF2D2D2D),
-                      ),
-                    ),
-                  ],
                 ],
-              ),
+              ],
             ),
-
             const SizedBox(height: 24),
 
-            // Log Out Button
             SizedBox(
               width: double.infinity,
               child: OutlinedButton.icon(
-                onPressed: _handleLogout,
-                icon: const Icon(Icons.logout_rounded, color: Colors.red),
+                onPressed: _viewModel.isLoggingOut ? null : _handleLogout,
+                icon: _viewModel.isLoggingOut
+                    ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: Colors.red,
+                  ),
+                )
+                    : const Icon(Icons.logout_rounded, color: Colors.red),
                 label: const Text(
                   'Log Out',
                   style: TextStyle(
@@ -532,7 +268,6 @@ class _ProfileViewState extends State<ProfileView> {
                 ),
               ),
             ),
-
             const SizedBox(height: 32),
           ],
         ),
@@ -540,33 +275,74 @@ class _ProfileViewState extends State<ProfileView> {
     );
   }
 
-  Widget _buildCategoryGroup(String categoryTitle, List<String> symptoms) {
+  Widget _card({required String title, required List<Widget> children}) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.05),
+            blurRadius: 10,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            title,
+            style: const TextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.w700,
+              color: Color(0xFF2D2D2D),
+            ),
+          ),
+          const SizedBox(height: 16),
+          ...children,
+        ],
+      ),
+    );
+  }
+
+  Widget _divider() => const Divider(height: 24, color: Color(0xFFE0E0E0));
+
+  Widget _chipWrap(List<String> symptoms, double alpha) {
+    return Wrap(
+      spacing: 6.0,
+      runSpacing: 6.0,
+      children: symptoms
+          .map(
+            (symptom) => Chip(
+          label: Text(symptom),
+          backgroundColor: _teal.withValues(alpha: alpha),
+          labelStyle: const TextStyle(
+            color: Color(0xFF2D2D2D),
+            fontSize: 13,
+          ),
+        ),
+      )
+          .toList(),
+    );
+  }
+
+  Widget _buildCategoryGroup(SymptomGroup group) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          categoryTitle,
+          group.title,
           style: const TextStyle(
             fontSize: 13,
             fontWeight: FontWeight.w600,
-            color: Color(0xFF5DADA4),
+            color: _teal,
           ),
         ),
         const SizedBox(height: 6),
-        Wrap(
-          spacing: 6.0,
-          runSpacing: 6.0,
-          children: symptoms.map((symptom) {
-            return Chip(
-              label: Text(symptom),
-              backgroundColor: const Color(0xFF5DADA4).withOpacity(0.12),
-              labelStyle: const TextStyle(
-                color: Color(0xFF2D2D2D),
-                fontSize: 13,
-              ),
-            );
-          }).toList(),
-        ),
+        _chipWrap(group.symptoms, 0.12),
       ],
     );
   }
@@ -574,7 +350,7 @@ class _ProfileViewState extends State<ProfileView> {
   Widget _buildInfoRow(IconData icon, String label, String value) {
     return Row(
       children: [
-        Icon(icon, color: const Color(0xFF5DADA4), size: 22),
+        Icon(icon, color: _teal, size: 22),
         const SizedBox(width: 14),
         Expanded(
           child: Text(
@@ -586,12 +362,17 @@ class _ProfileViewState extends State<ProfileView> {
             ),
           ),
         ),
-        Text(
-          value,
-          style: const TextStyle(
-            fontSize: 15,
-            color: Color(0xFF2D2D2D),
-            fontWeight: FontWeight.w600,
+        const SizedBox(width: 12),
+        Flexible(
+          child: Text(
+            value,
+            textAlign: TextAlign.end,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontSize: 15,
+              color: Color(0xFF2D2D2D),
+              fontWeight: FontWeight.w600,
+            ),
           ),
         ),
       ],

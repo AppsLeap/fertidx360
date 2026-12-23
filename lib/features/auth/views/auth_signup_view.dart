@@ -1,197 +1,108 @@
-
 import 'package:flutter/material.dart';
-import 'auth_sign_up_viewmodel.dart';
-import 'package:ferti_360/features/onboarding/views/onboarding_view.dart';
 import 'package:ferti_360/features/appointments/views/main_scaffold.dart';
+import 'package:ferti_360/features/onboarding/views/onboarding_view.dart';
+import 'auth_sign_up_viewmodel.dart';
 
 class AuthSignupView extends StatefulWidget {
   final String role;
 
-  const AuthSignupView({
-    super.key,
-    required this.role,
-  });
+  const AuthSignupView({super.key, required this.role});
 
   @override
   State<AuthSignupView> createState() => _AuthSignupViewState();
 }
 
 class _AuthSignupViewState extends State<AuthSignupView> {
+  static const Color _teal = Color(0xFF5DADA4);
+
   final AuthSignupViewModel _viewModel = AuthSignupViewModel();
+  final _emailController = TextEditingController();
+  final _passwordController = TextEditingController();
+  final _codeController = TextEditingController();
+  final _formKey = GlobalKey<FormState>();
 
-  final TextEditingController _emailController =
-  TextEditingController();
-
-  final TextEditingController _passwordController =
-  TextEditingController();
-
-  final GlobalKey<FormState> _formKey = GlobalKey<FormState>();
-
-  bool _isLoading = false;
-
-  void _log(String message) {
-    debugPrint('[AuthSignupView] $message');
+  @override
+  void initState() {
+    super.initState();
+    _handle(_viewModel.restoreSession());
   }
 
   @override
   void dispose() {
     _emailController.dispose();
     _passwordController.dispose();
+    _codeController.dispose();
+    _viewModel.dispose();
     super.dispose();
   }
 
-  Future<void> _handleContinue() async {
-    if (!_formKey.currentState!.validate()) {
-      _log('Form validation failed.');
-      return;
-    }
-
-    if (_isLoading) return;
-
-    setState(() => _isLoading = true);
-
-    try {
-      final profileData = await _viewModel.loginWithEmail(
-        email: _emailController.text.trim(),
-        password: _passwordController.text,
-        role: widget.role,
-      );
-
-      if (!mounted) return;
-
-      _handleAuthenticationSuccess(profileData);
-    } catch (e, stackTrace) {
-      _log('Email authentication error: $e');
-      _log('Stack trace: $stackTrace');
-
-      _showError('Login failed: ${e.toString()}');
-    } finally {
-      if (mounted) {
-        setState(() => _isLoading = false);
-      }
-    }
+  void _submit() {
+    if (!_formKey.currentState!.validate()) return;
+    _handle(_viewModel.submit(
+      email: _emailController.text,
+      password: _passwordController.text,
+      code: _codeController.text,
+      role: widget.role,
+    ));
   }
 
-  Future<void> _handleGoogleSignIn() async {
-    if (_isLoading) return;
+  Future<void> _handle(Future<AuthDestination> action) async {
+    final destination = await action;
+    if (!mounted || destination == AuthDestination.stay) return;
 
-    setState(() => _isLoading = true);
-
-    try {
-      final profileData = await _viewModel.loginWithGoogle(
-        role: widget.role,
-      );
-
-      if (!mounted) return;
-
-      _handleAuthenticationSuccess(profileData);
-    } catch (e, stackTrace) {
-      _log('Google authentication error: $e');
-      _log('Stack trace: $stackTrace');
-
-      _showError('Google sign-in failed: ${e.toString()}');
-    } finally {
-      if (mounted) {
-        setState(() => _isLoading = false);
-      }
-    }
-  }
-
-  void _handleAuthenticationSuccess(
-      Map<String, dynamic>? profileData,
-      ) {
-    if (profileData == null ||
-        !_viewModel.isProfileComplete(profileData)) {
-      _log('Incomplete or unavailable profile. Opening onboarding.');
-      _navigateToOnboarding();
-      return;
-    }
-
-    _log('Complete profile detected. Opening dashboard.');
-    _navigateToDashboard(profileData);
-  }
-
-  void _showError(String message) {
-    if (!mounted) return;
-
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message),
-        backgroundColor: Colors.red,
-      ),
-    );
-  }
-
-  void _navigateToOnboarding() {
+    final args = _viewModel.dashboard;
     Navigator.pushAndRemoveUntil(
       context,
       MaterialPageRoute(
-        builder: (_) => const OnboardingView(),
-      ),
-          (route) => false,
-    );
-  }
-
-  void _navigateToDashboard(Map<String, dynamic> profileData) {
-    final int age = _toInt(profileData['age'], 25);
-
-    final DateTime firstDayOfPeriod = _toDate(
-      profileData['first_day_of_period'],
-    );
-
-    final int cycleLength = _toInt(
-      profileData['cycle_length'],
-      28,
-    );
-
-    final List<String> selectedSymptoms =
-    _toStringList(profileData['selected_symptoms']);
-
-    final String otherIssues =
-        profileData['other_issues']?.toString() ?? '';
-
-    Navigator.pushAndRemoveUntil(
-      context,
-      MaterialPageRoute(
-        builder: (_) => MainScaffold(
-          age: age,
-          firstDayOfPeriod: firstDayOfPeriod,
-          cycleLength: cycleLength,
-          selectedSymptoms: selectedSymptoms,
-          otherIssues: otherIssues,
+        builder: (_) => destination == AuthDestination.onboarding
+            ? const OnboardingView()
+            : MainScaffold(
+          age: args!.age,
+          firstDayOfPeriod: args.firstDayOfPeriod,
+          cycleLength: args.cycleLength,
+          selectedSymptoms: args.selectedSymptoms,
+          categorizedSymptoms: args.categorizedSymptoms,
+          otherIssues: args.otherIssues,
         ),
       ),
           (route) => false,
     );
   }
 
-  int _toInt(dynamic value, int fallback) {
-    if (value is int) return value;
-    if (value is num) return value.toInt();
-
-    return int.tryParse(value?.toString() ?? '') ?? fallback;
+  Widget _field(
+      TextEditingController controller,
+      String label,
+      String? Function(String?) validator, {
+        bool hidden = false,
+        TextInputType? keyboard,
+      }) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: TextFormField(
+        key: ValueKey(label),
+        controller: controller,
+        obscureText: hidden,
+        keyboardType: keyboard,
+        autocorrect: false,
+        validator: validator,
+        decoration: InputDecoration(
+          labelText: label,
+          filled: true,
+          fillColor: Colors.white,
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: BorderSide.none,
+          ),
+        ),
+      ),
+    );
   }
 
-  DateTime _toDate(dynamic value) {
-    if (value is DateTime) return value;
-
-    if (value != null) {
-      try {
-        return DateTime.parse(value.toString());
-      } catch (e) {
-        _log('Date parsing failed: $e');
-      }
-    }
-
-    return DateTime.now();
-  }
-
-  List<String> _toStringList(dynamic value) {
-    if (value is List) {
-      return value.map((item) => item.toString()).toList();
-    }
-
-    return <String>[];
+  Widget _link(String label, VoidCallback onTap) {
+    return TextButton(
+      onPressed: _viewModel.isLoading ? null : onTap,
+      child: Text(label, style: const TextStyle(color: _teal)),
+    );
   }
 
   @override
@@ -199,209 +110,115 @@ class _AuthSignupViewState extends State<AuthSignupView> {
     return Scaffold(
       backgroundColor: const Color(0xFFF5F5F0),
       body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 24),
-          child: Form(
-            key: _formKey,
-            child: Column(
-              children: [
-                const Spacer(flex: 2),
-
-                Image.asset(
-                  'assets/logo.png',
-                  width: 60,
-                  height: 60,
-                ),
-
-                const SizedBox(height: 32),
-
-                Text(
-                  'Create Account\n(${widget.role})',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    fontSize: 28,
-                    fontWeight: FontWeight.w500,
-                    color: Color(0xFF5DADA4),
-                    height: 1.2,
-                  ),
-                ),
-
-                const SizedBox(height: 36),
-
-                TextFormField(
-                  controller: _emailController,
-                  keyboardType: TextInputType.emailAddress,
-                  style: const TextStyle(
-                    fontSize: 16,
-                    color: Color(0xFF2D2D2D),
-                  ),
-                  decoration: InputDecoration(
-                    labelText: 'Email / Username',
-                    labelStyle: const TextStyle(
-                      color: Color(0xFF7A7A7A),
-                    ),
-                    filled: true,
-                    fillColor: Colors.white,
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      borderSide: BorderSide.none,
-                    ),
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 16,
-                    ),
-                  ),
-                  validator: (value) {
-                    if (value == null ||
-                        value.isEmpty ||
-                        !value.contains('@')) {
-                      return 'Please enter a valid email address';
-                    }
-
-                    return null;
-                  },
-                ),
-
-                const SizedBox(height: 16),
-
-                TextFormField(
-                  controller: _passwordController,
-                  obscureText: true,
-                  style: const TextStyle(
-                    fontSize: 16,
-                    color: Color(0xFF2D2D2D),
-                  ),
-                  decoration: InputDecoration(
-                    labelText: 'Password',
-                    labelStyle: const TextStyle(
-                      color: Color(0xFF7A7A7A),
-                    ),
-                    filled: true,
-                    fillColor: Colors.white,
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      borderSide: BorderSide.none,
-                    ),
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 16,
-                    ),
-                  ),
-                  validator: (value) {
-                    if (value == null || value.length < 6) {
-                      return 'Password must be at least 6 characters';
-                    }
-
-                    return null;
-                  },
-                ),
-
-                const SizedBox(height: 20),
-
-                SizedBox(
-                  width: double.infinity,
-                  child: OutlinedButton(
-                    onPressed:
-                    _isLoading ? null : _handleGoogleSignIn,
-                    style: OutlinedButton.styleFrom(
-                      backgroundColor: Colors.white,
-                      foregroundColor: const Color(0xFF2D2D2D),
-                      padding: const EdgeInsets.symmetric(vertical: 15),
-                      side: const BorderSide(
-                        color: Color(0xFFDADADA),
-                      ),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                    ),
-                    child: _isLoading
-                        ? const SizedBox(
-                      width: 22,
-                      height: 22,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: Color(0xFF5DADA4),
-                      ),
-                    )
-                        : const Text(
-                      'Continue with Google',
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                ),
-
-                const SizedBox(height: 20),
-
-                Row(
-                  children: [
-                    const Expanded(
-                      child: Divider(
-                        color: Color(0xFFD0D0D0),
-                      ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                      ),
-                      child: Text(
-                        'OR',
-                        style: TextStyle(
-                          color: Colors.grey.shade600,
-                          fontSize: 13,
-                        ),
-                      ),
-                    ),
-                    const Expanded(
-                      child: Divider(
-                        color: Color(0xFFD0D0D0),
-                      ),
-                    ),
-                  ],
-                ),
-
-                const SizedBox(height: 20),
-
-                SizedBox(
-                  width: double.infinity,
-                  child: ElevatedButton(
-                    onPressed:
-                    _isLoading ? null : _handleContinue,
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFF5DADA4),
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(vertical: 16),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      elevation: 0,
-                    ),
-                    child: _isLoading
-                        ? const SizedBox(
-                      width: 24,
-                      height: 24,
-                      child: CircularProgressIndicator(
-                        color: Colors.white,
-                        strokeWidth: 2,
-                      ),
-                    )
-                        : const Text(
-                      'Continue',
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                ),
-
-                const Spacer(flex: 3),
-              ],
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: ListenableBuilder(
+              listenable: _viewModel,
+              builder: (context, _) => _form(),
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _form() {
+    final mode = _viewModel.mode;
+    final busy = _viewModel.isLoading;
+    final (title, button) = switch (mode) {
+      AuthMode.signIn => ('Sign In', 'Sign In'),
+      AuthMode.signUp => ('Create Account', 'Sign Up'),
+      AuthMode.verify => ('Verify Email', 'Verify'),
+    };
+
+    return Form(
+      key: _formKey,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Image.asset('assets/logo.png', width: 60, height: 60),
+          const SizedBox(height: 24),
+          Text(
+            '$title\n(${widget.role})',
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              fontSize: 28,
+              fontWeight: FontWeight.w500,
+              color: _teal,
+              height: 1.2,
+            ),
+          ),
+          const SizedBox(height: 28),
+          if (mode == AuthMode.verify) ...[
+            Text('Enter the code sent to ${_emailController.text.trim()}.'),
+            const SizedBox(height: 16),
+            _field(
+              _codeController,
+              'Verification code',
+                  (v) => (v ?? '').trim().isEmpty ? 'Enter the code' : null,
+              keyboard: TextInputType.number,
+            ),
+          ] else ...[
+            _field(_emailController, 'Email', _viewModel.validateEmail,
+                keyboard: TextInputType.emailAddress),
+            _field(_passwordController, 'Password', _viewModel.validatePassword,
+                hidden: true),
+          ],
+          if (_viewModel.errorMessage != null) ...[
+            Text(_viewModel.errorMessage!,
+                style: const TextStyle(color: Colors.red)),
+            const SizedBox(height: 12),
+          ],
+          FilledButton(
+            onPressed: busy ? null : _submit,
+            style: FilledButton.styleFrom(
+              backgroundColor: _teal,
+              padding: const EdgeInsets.symmetric(vertical: 16),
+            ),
+            child: busy
+                ? const SizedBox(
+              width: 22,
+              height: 22,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+                : Text(button),
+          ),
+          if (mode != AuthMode.verify) ...[
+            const SizedBox(height: 12),
+            OutlinedButton(
+              onPressed: busy
+                  ? null
+                  : () => _handle(
+                  _viewModel.signInWithGoogle(role: widget.role)),
+              style: OutlinedButton.styleFrom(
+                backgroundColor: Colors.white,
+                foregroundColor: const Color(0xFF2D2D2D),
+                padding: const EdgeInsets.symmetric(vertical: 15),
+              ),
+              child: const Text('Continue with Google'),
+            ),
+          ],
+          const SizedBox(height: 12),
+          if (mode == AuthMode.signIn)
+            _link('New user? Sign Up',
+                    () => _viewModel.switchTo(AuthMode.signUp)),
+          if (mode == AuthMode.signUp)
+            _link(
+              _viewModel.accountExists
+                  ? 'Go to Sign In'
+                  : 'Already have an account? Sign In',
+                  () => _viewModel.switchTo(AuthMode.signIn),
+            ),
+          if (mode == AuthMode.verify) ...[
+            _link(
+              'Send a new code',
+                  () => _handle(_viewModel.resendCode(_emailController.text)),
+            ),
+            _link('Back to Sign In',
+                    () => _viewModel.switchTo(AuthMode.signIn)),
+          ],
+        ],
       ),
     );
   }

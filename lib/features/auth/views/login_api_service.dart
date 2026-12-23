@@ -1,15 +1,19 @@
-
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_appauth/flutter_appauth.dart';
+import 'package:ferti_360/features/onboarding/views/user_identity.dart';
 import 'package:ferti_360/storage/api_client.dart';
 import 'package:ferti_360/storage/storage.dart';
 
+/// Authentication + patient-profile lookup.
+///
+/// Saving the onboarding profile now lives in `OnboardingApiService`.
 class LoginApiService {
   LoginApiService._();
 
   static final FlutterAppAuth _appAuth = FlutterAppAuth();
+
   // --------------------------------------------------
   // COGNITO CONFIGURATION
   // --------------------------------------------------
@@ -46,18 +50,6 @@ class LoginApiService {
   }
 
   static Future<String?> getIdToken() => Storage.getIdToken();
-
-  static Map<String, dynamic>? _decodeToken(String token) {
-    try {
-      final payload = token.split('.')[1];
-      return jsonDecode(
-        utf8.decode(base64Url.decode(base64Url.normalize(payload))),
-      ) as Map<String, dynamic>;
-    } catch (e) {
-      _log('Token decoding failed: $e');
-      return null;
-    }
-  }
 
   // --------------------------------------------------
   // MANUAL EMAIL/PASSWORD LOGIN
@@ -100,6 +92,8 @@ class LoginApiService {
 
     await _saveIdToken(authResult['IdToken']?.toString());
     await Storage.saveRole(role);
+    // Fallback for onboarding when the token has no email claim.
+    await Storage.saveEmail(email.trim());
 
     _log('Email login successful.');
     return true;
@@ -109,6 +103,7 @@ class LoginApiService {
   // GOOGLE LOGIN
   // --------------------------------------------------
 
+  /// Returns false when the user cancels the Google flow.
   static Future<bool> loginWithGoogle({
     required String role,
   }) async {
@@ -136,90 +131,16 @@ class LoginApiService {
     }
   }
 
-
-  // --------------------------------------------------
-  // SAVE ONBOARDING PROFILE
-  // --------------------------------------------------
-
-  static Future<Map<String, dynamic>> saveOnboardingProfile({
-    required int age,
-    required DateTime firstDayOfPeriod,
-    required int cycleLength,
-    required int periodDuration,
-    required List<String> selectedSymptoms,
-    required Map<String, List<String>> categorizedSymptoms,
-    required String otherIssues,
-  }) async {
-    _log('Saving onboarding profile.');
-
-    final token = await getIdToken();
-
-    if (token == null || token.isEmpty) {
-      throw Exception('ID token is unavailable. Please login again.');
-    }
-
-    final claims = _decodeToken(token);
-
-    if (claims == null) {
-      throw Exception('Unable to read Cognito user information.');
-    }
-
-    final cognitoSub = claims['sub']?.toString();
-    final email = claims['email']?.toString();
-
-    if (cognitoSub == null || email == null) {
-      throw Exception('Required Cognito user information is missing.');
-    }
-
-    final role = await Storage.getRole();
-
-    if (role == null || role.isEmpty) {
-      throw Exception('User role is unavailable.');
-    }
-
-    final identities = claims['identities'];
-    final authProvider = identities is List && identities.isNotEmpty
-        ? (identities.first['providerName']?.toString() ?? 'Google')
-        : 'EMAIL';
-
-    final fullName = claims['name']?.toString() ??
-        claims['given_name']?.toString() ??
-        email.split('@').first;
-
-    final patientData = <String, dynamic>{
-      'cognitoSub': cognitoSub,
-      'email': email,
-      'fullName': fullName,
-      'role': role,
-      'authProvider': authProvider,
-      'age': age,
-      'first_day_of_period':
-      firstDayOfPeriod.toIso8601String().split('T').first,
-      'cycle_length': cycleLength,
-      'period_duration': periodDuration,
-      'selected_symptoms': selectedSymptoms,
-      'categorized_symptoms': categorizedSymptoms,
-      'other_issues': otherIssues,
-      'medications': [],
-    };
-
-    final response = await ApiClient.createOrUpdatePatient(
-      idToken: token,
-      patientData: patientData,
-    );
-
-    _log('Onboarding profile saved successfully.');
-
-    // Preserve local profile storage.
-    await Storage.saveProfileData(patientData);
-
-    return response;
-  }
-
   // --------------------------------------------------
   // PATIENT PROFILE
   // --------------------------------------------------
 
+  /// Fetches the patient profile, logs the complete response body and caches
+  /// the profile in [Storage] right after it is received.
+  ///
+  /// Returns null when the patient has no profile yet (HTTP 404 / not found).
+  /// Any other failure (network, 5xx, auth) is rethrown so the caller does NOT
+  /// mistake it for "new user".
   static Future<Map<String, dynamic>?> fetchPatientProfile() async {
     final token = await getIdToken();
 
@@ -227,7 +148,8 @@ class LoginApiService {
       throw Exception('ID token is unavailable.');
     }
 
-    final cognitoSub = _decodeToken(token)?['sub']?.toString();
+    final claims = JwtClaims.decode(token);
+    final cognitoSub = claims?['sub']?.toString();
 
     if (cognitoSub == null || cognitoSub.isEmpty) {
       throw Exception('Cognito user ID is unavailable.');
@@ -239,21 +161,51 @@ class LoginApiService {
         cognitoSub: cognitoSub,
       );
 
+      _logResponseBody(response);
+
       final data = response['data'];
 
       if (data is Map) {
-        return Map<String, dynamic>.from(data);
+        final profile = Map<String, dynamic>.from(data);
+        await _cacheProfile(profile);
+        return profile;
       }
 
       return null;
     } catch (e) {
-      if (e.toString().contains('404') ||
-          e.toString().toLowerCase().contains('not found')) {
+      final notFound = (e is ApiException && e.statusCode == 404) ||
+          e.toString().contains('404') ||
+          e.toString().toLowerCase().contains('not found');
+
+      if (notFound) {
         _log('Patient profile not found.');
         return null;
       }
 
       rethrow;
+    }
+  }
+
+  /// Logs the complete response body. Debug builds only: it contains health
+  /// data, so it is never printed in release builds.
+  static void _logResponseBody(Map<String, dynamic> response) {
+    if (!kDebugMode) return;
+
+    try {
+      _log('Patient profile response body: ${jsonEncode(response)}');
+    } catch (_) {
+      _log('Patient profile response body: $response');
+    }
+  }
+
+  /// Saves the fetched profile locally. A cache failure must not break login,
+  /// because the profile was already fetched successfully.
+  static Future<void> _cacheProfile(Map<String, dynamic> profile) async {
+    try {
+      await Storage.saveProfileData(profile);
+      _log('Patient profile saved to local storage.');
+    } catch (e) {
+      _log('Failed to save patient profile locally: $e');
     }
   }
 
@@ -266,12 +218,44 @@ class LoginApiService {
 
     if (token == null || token.isEmpty) return false;
 
-    final expiry = _decodeToken(token)?['exp'];
+    final claims = JwtClaims.decode(token);
+    if (claims == null) return false;
 
-    if (expiry is! num) return false;
+    return !JwtClaims.isExpired(claims);
+  }
 
-    return DateTime.now().millisecondsSinceEpoch <
-        expiry.toInt() * 1000;
+  /// Returns true if Cognito confirmed the account without a code.
+  static Future<bool> signUp(String email, String password) async {
+    final response = await ApiClient.cognitoRequest(
+      target: 'SignUp',
+      body: {
+        'ClientId': clientId,
+        'Username': email,
+        'Password': password,
+        'UserAttributes': [
+          {'Name': 'email', 'Value': email},
+        ],
+      },
+    );
+    return response['UserConfirmed'] == true;
+  }
+
+  static Future<void> confirmSignUp(String email, String code) async {
+    await ApiClient.cognitoRequest(
+      target: 'ConfirmSignUp',
+      body: {
+        'ClientId': clientId,
+        'Username': email,
+        'ConfirmationCode': code,
+      },
+    );
+  }
+
+  static Future<void> resendCode(String email) async {
+    await ApiClient.cognitoRequest(
+      target: 'ResendConfirmationCode',
+      body: {'ClientId': clientId, 'Username': email},
+    );
   }
 
   // --------------------------------------------------
@@ -280,6 +264,7 @@ class LoginApiService {
 
   static Future<void> signOut() async {
     await Storage.clearIdToken();
+    await Storage.clearEmail();
     _log('Signed out locally.');
   }
 }

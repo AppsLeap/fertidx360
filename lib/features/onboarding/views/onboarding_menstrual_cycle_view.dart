@@ -1,18 +1,14 @@
 import 'package:flutter/material.dart';
 import 'onboarding_complete_view.dart';
+import 'onboarding_data.dart';
+import 'onboarding_menstrual_cycle_viewmodel.dart';
 
 class OnboardingMenstrualCycleView extends StatefulWidget {
-  final int age;
-  final DateTime firstDayOfPeriod;
-  final int cycleLength;
-  final int periodLength;
+  final OnboardingData draft;
 
   const OnboardingMenstrualCycleView({
     super.key,
-    required this.age,
-    required this.firstDayOfPeriod,
-    required this.cycleLength,
-    required this.periodLength,
+    required this.draft,
   });
 
   @override
@@ -22,117 +18,40 @@ class OnboardingMenstrualCycleView extends StatefulWidget {
 
 class _OnboardingMenstrualCycleViewState
     extends State<OnboardingMenstrualCycleView> {
-  // Symptom lists
-  final List<String> preMenstrualSymptoms = [
-    'Abdominal pain',
-    'Lower abdomen cramps',
-    'Lower back pain',
-    'Breast tenderness',
-    'Mood swings',
-    'Irritability',
-    'Headache',
-    'Fatigue',
-    'Bloating',
-    'Pimples/acne',
-    'Sleep changes',
-    'Food cravings',
-    'Anxiety',
-  ];
+  static const Color _teal = Color(0xFF5DADA4);
 
-  final List<String> duringMenstruationSymptoms = [
-    'Period cramps',
-    'Heavy menstrual bleeding',
-    'Light bleeding/spotting',
-    'Back pain',
-    'Leg pain',
-    'Headache',
-    'Nausea',
-    'Diarrhea',
-    'Constipation',
-    'Dizziness',
-    'Weakness',
-    'Fatigue',
-    'Bloating',
-    'Difficulty concentrating',
-    'Sleep disturbance',
-  ];
+  late final OnboardingMenstrualCycleViewModel _viewModel;
 
-  final List<String> postMenstrualSymptoms = [
-    'Mild abdominal discomfort',
-    'Fatigue',
-    'Weakness due to blood loss',
-    'Headache',
-    'Mood changes',
-    'Low energy levels',
-  ];
-
-  // Category wise selected symptoms storage
-  final Set<String> _selectedPreSymptoms = {};
-  final Set<String> _selectedDuringSymptoms = {};
-  final Set<String> _selectedPostSymptoms = {};
-
-  final TextEditingController _otherIssuesController = TextEditingController();
+  @override
+  void initState() {
+    super.initState();
+    _viewModel = OnboardingMenstrualCycleViewModel(draft: widget.draft);
+  }
 
   @override
   void dispose() {
-    _otherIssuesController.dispose();
+    _viewModel.dispose();
     super.dispose();
   }
 
-  void _toggleSymptom(String symptom, String category) {
-    setState(() {
-      if (category == 'Pre-Menstrual') {
-        if (_selectedPreSymptoms.contains(symptom)) {
-          _selectedPreSymptoms.remove(symptom);
-        } else {
-          _selectedPreSymptoms.add(symptom);
-        }
-      } else if (category == 'During Menstruation') {
-        if (_selectedDuringSymptoms.contains(symptom)) {
-          _selectedDuringSymptoms.remove(symptom);
-        } else {
-          _selectedDuringSymptoms.add(symptom);
-        }
-      } else if (category == 'Post-Menstrual') {
-        if (_selectedPostSymptoms.contains(symptom)) {
-          _selectedPostSymptoms.remove(symptom);
-        } else {
-          _selectedPostSymptoms.add(symptom);
-        }
-      }
-    });
-  }
-
   void _handleNext() {
-    // Combine into structured map for categories
-    final Map<String, List<String>> categorizedSymptoms = {
-      'Pre-Menstrual': _selectedPreSymptoms.toList(),
-      'During Menstruation': _selectedDuringSymptoms.toList(),
-      'Post-Menstrual': _selectedPostSymptoms.toList(),
-    };
-
-    // Maintain flat list for backwards compatibility
-    final List<String> allSelected = [
-      ..._selectedPreSymptoms,
-      ..._selectedDuringSymptoms,
-      ..._selectedPostSymptoms,
-    ];
-
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (context) => OnboardingCompleteView(
-          age: widget.age,
-          firstDayOfPeriod: widget.firstDayOfPeriod,
-          cycleLength: widget.cycleLength,
-          periodDuration: widget.periodLength,
-          selectedSymptoms: allSelected,
-          categorizedSymptoms: categorizedSymptoms,
-          otherIssues: _otherIssuesController.text.trim(),
-        ),
+        builder: (_) => OnboardingCompleteView(data: _viewModel.buildDraft()),
       ),
     );
   }
+
+  Widget _progressSegment() => Expanded(
+    child: Container(
+      height: 6,
+      decoration: BoxDecoration(
+        color: _teal,
+        borderRadius: BorderRadius.circular(3),
+      ),
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -145,70 +64,22 @@ class _OnboardingMenstrualCycleViewState
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const SizedBox(height: 40),
-
-              // Logo
               Center(
-                child: Image.asset(
-                  'assets/logo.png',
-                  width: 50,
-                  height: 50,
-                ),
+                child: Image.asset('assets/logo.png', width: 50, height: 50),
               ),
-
               const SizedBox(height: 20),
-
-              // Progress Indicator
               Row(
                 children: [
-                  Expanded(
-                    flex: 1,
-                    child: Container(
-                      height: 6,
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF5DADA4),
-                        borderRadius: BorderRadius.circular(3),
-                      ),
-                    ),
-                  ),
+                  _progressSegment(),
                   const SizedBox(width: 8),
-                  Expanded(
-                    flex: 1,
-                    child: Container(
-                      height: 6,
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF5DADA4),
-                        borderRadius: BorderRadius.circular(3),
-                      ),
-                    ),
-                  ),
+                  _progressSegment(),
                   const SizedBox(width: 8),
-                  Expanded(
-                    flex: 1,
-                    child: Container(
-                      height: 6,
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF5DADA4),
-                        borderRadius: BorderRadius.circular(3),
-                      ),
-                    ),
-                  ),
+                  _progressSegment(),
                   const SizedBox(width: 8),
-                  Expanded(
-                    flex: 1,
-                    child: Container(
-                      height: 6,
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF5DADA4),
-                        borderRadius: BorderRadius.circular(3),
-                      ),
-                    ),
-                  ),
+                  _progressSegment(),
                 ],
               ),
-
               const SizedBox(height: 36),
-
-              // Title
               const Text(
                 'Menstrual Cycle Symptoms',
                 style: TextStyle(
@@ -220,45 +91,26 @@ class _OnboardingMenstrualCycleViewState
               const SizedBox(height: 8),
               const Text(
                 'Select the symptoms you commonly experience across your cycle phases.',
-                style: TextStyle(
-                  fontSize: 14,
-                  color: Color(0xFF7A7A7A),
-                ),
+                style: TextStyle(fontSize: 14, color: Color(0xFF7A7A7A)),
               ),
-
               const SizedBox(height: 24),
 
-              // 1st Pre-Menstrual Symptoms
-              _buildExpandableSection(
-                '1. Pre-Menstrual Symptoms',
-                preMenstrualSymptoms,
-                _selectedPreSymptoms,
-                'Pre-Menstrual',
+              ListenableBuilder(
+                listenable: _viewModel,
+                builder: (context, _) {
+                  return Column(
+                    children: [
+                      for (final category
+                      in OnboardingMenstrualCycleViewModel.categories) ...[
+                        _buildExpandableSection(category),
+                        const SizedBox(height: 16),
+                      ],
+                    ],
+                  );
+                },
               ),
 
-              const SizedBox(height: 16),
-
-              // 2nd During Menstruation
-              _buildExpandableSection(
-                '2. During Menstruation',
-                duringMenstruationSymptoms,
-                _selectedDuringSymptoms,
-                'During Menstruation',
-              ),
-
-              const SizedBox(height: 16),
-
-              // 3rd Post-Menstrual Symptoms
-              _buildExpandableSection(
-                '3. Post-Menstrual Symptoms',
-                postMenstrualSymptoms,
-                _selectedPostSymptoms,
-                'Post-Menstrual',
-              ),
-
-              const SizedBox(height: 24),
-
-              // Other Issues Text Field
+              const SizedBox(height: 8),
               const Text(
                 'Other Issues / Notes',
                 style: TextStyle(
@@ -269,19 +121,14 @@ class _OnboardingMenstrualCycleViewState
               ),
               const SizedBox(height: 8),
               TextField(
-                controller: _otherIssuesController,
+                controller: _viewModel.otherIssuesController,
                 maxLines: 3,
-                style: const TextStyle(
-                  fontSize: 16,
-                  color: Color(0xFF2D2D2D),
-                ),
+                style: const TextStyle(fontSize: 16, color: Color(0xFF2D2D2D)),
                 decoration: InputDecoration(
                   filled: true,
                   fillColor: Colors.white,
                   hintText: 'Type any other specific issues or symptoms here...',
-                  hintStyle: const TextStyle(
-                    color: Color(0xFFB0B0B0),
-                  ),
+                  hintStyle: const TextStyle(color: Color(0xFFB0B0B0)),
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(12),
                     borderSide: BorderSide.none,
@@ -289,17 +136,13 @@ class _OnboardingMenstrualCycleViewState
                   contentPadding: const EdgeInsets.all(16),
                 ),
               ),
-
               const SizedBox(height: 40),
 
-              // Navigation Buttons
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   TextButton(
-                    onPressed: () {
-                      Navigator.pop(context);
-                    },
+                    onPressed: () => Navigator.pop(context),
                     child: const Text(
                       'Back',
                       style: TextStyle(
@@ -312,7 +155,7 @@ class _OnboardingMenstrualCycleViewState
                   ElevatedButton(
                     onPressed: _handleNext,
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFF5DADA4),
+                      backgroundColor: _teal,
                       foregroundColor: Colors.white,
                       padding: const EdgeInsets.symmetric(
                         horizontal: 40,
@@ -333,7 +176,6 @@ class _OnboardingMenstrualCycleViewState
                   ),
                 ],
               ),
-
               const SizedBox(height: 32),
             ],
           ),
@@ -342,12 +184,7 @@ class _OnboardingMenstrualCycleViewState
     );
   }
 
-  Widget _buildExpandableSection(
-    String title,
-    List<String> symptoms,
-    Set<String> selectedSet,
-    String category,
-  ) {
+  Widget _buildExpandableSection(SymptomCategory category) {
     return Container(
       decoration: BoxDecoration(
         color: Colors.white,
@@ -355,55 +192,49 @@ class _OnboardingMenstrualCycleViewState
       ),
       child: ExpansionTile(
         title: Text(
-          title,
+          category.title,
           style: const TextStyle(
             fontSize: 16,
             fontWeight: FontWeight.w600,
             color: Color(0xFF2D2D2D),
           ),
         ),
-        iconColor: const Color(0xFF5DADA4),
+        iconColor: _teal,
         collapsedIconColor: const Color(0xFF7A7A7A),
         childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
         children: [
           Align(
             alignment: Alignment.centerLeft,
-            child: _buildChipGroup(symptoms, selectedSet, category),
+            child: _buildChipGroup(category),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildChipGroup(
-    List<String> symptoms,
-    Set<String> selectedSet,
-    String category,
-  ) {
+  Widget _buildChipGroup(SymptomCategory category) {
     return Wrap(
       spacing: 8.0,
       runSpacing: 8.0,
-      children: symptoms.map((symptom) {
-        final isSelected = selectedSet.contains(symptom);
+      children: category.symptoms.map((symptom) {
+        final isSelected = _viewModel.isSelected(category.key, symptom);
         return FilterChip(
           label: Text(symptom),
           selected: isSelected,
-          selectedColor: const Color(0xFF5DADA4).withValues(alpha: 0.5),
-          checkmarkColor: const Color(0xFF5DADA4),
+          selectedColor: _teal.withValues(alpha: 0.5),
+          checkmarkColor: _teal,
           backgroundColor: const Color(0xFFF5F5F0),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(20),
             side: BorderSide(
-              color: isSelected ? const Color(0xFF5DADA4) : Colors.transparent,
+              color: isSelected ? _teal : Colors.transparent,
             ),
           ),
           labelStyle: TextStyle(
             color: isSelected ? const Color(0xFF2D2D2D) : const Color(0xFF5A5A5A),
             fontWeight: isSelected ? FontWeight.w600 : FontWeight.normal,
           ),
-          onSelected: (bool selected) {
-            _toggleSymptom(symptom, category);
-          },
+          onSelected: (_) => _viewModel.toggleSymptom(category.key, symptom),
         );
       }).toList(),
     );

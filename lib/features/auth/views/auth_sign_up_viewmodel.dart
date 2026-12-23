@@ -1,98 +1,191 @@
-
 import 'package:flutter/foundation.dart';
+import 'package:ferti_360/storage/base_viewmodel.dart';
+import 'package:ferti_360/storage/storage.dart';
 import 'login_api_service.dart';
 
-class AuthSignupViewModel {
-  void _log(String message) {
-    debugPrint('[AuthSignupViewModel] $message');
+enum AuthMode { signIn, signUp, verify }
+
+/// Where the view should go. [stay] keeps the user on this screen.
+enum AuthDestination { dashboard, onboarding, stay }
+
+/// Values the dashboard needs, parsed from the backend profile.
+class DashboardArgs {
+  DashboardArgs.fromProfile(Map<String, dynamic> p)
+      : age = _toInt(p['age'], 25),
+        firstDayOfPeriod =
+            DateTime.tryParse('${p['first_day_of_period']}') ?? DateTime.now(),
+        cycleLength = _toInt(p['cycle_length'], 28),
+        selectedSymptoms = _toList(p['selected_symptoms']),
+        categorizedSymptoms = p['categorized_symptoms'] is Map
+            ? (p['categorized_symptoms'] as Map)
+            .map((k, v) => MapEntry('$k', _toList(v)))
+            : <String, List<String>>{},
+        otherIssues = p['other_issues']?.toString() ?? '';
+
+  final int age;
+  final DateTime firstDayOfPeriod;
+  final int cycleLength;
+  final List<String> selectedSymptoms;
+  final Map<String, List<String>> categorizedSymptoms;
+  final String otherIssues;
+
+  static int _toInt(dynamic v, int fallback) =>
+      int.tryParse('$v') ?? fallback;
+
+  static List<String> _toList(dynamic v) =>
+      v is List ? v.map((e) => '$e').toList() : <String>[];
+}
+
+class AuthSignupViewModel extends BaseViewModel {
+  AuthMode mode = AuthMode.signIn;
+  bool isLoading = false;
+  String? errorMessage;
+  bool accountExists = false;
+  DashboardArgs? dashboard;
+
+  static final RegExp _emailPattern = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
+
+  String? validateEmail(String? value) =>
+      _emailPattern.hasMatch(value?.trim() ?? '')
+          ? null
+          : 'Please enter a valid email address';
+
+  String? validatePassword(String? value) {
+    final min = mode == AuthMode.signUp ? 8 : 6;
+    return (value?.length ?? 0) < min
+        ? 'Password must be at least $min characters'
+        : null;
   }
 
-  /// Email/password authentication.
-  Future<Map<String, dynamic>?> loginWithEmail({
+  void switchTo(AuthMode next) {
+    mode = next;
+    errorMessage = null;
+    accountExists = false;
+    notifyListeners();
+  }
+
+  /// Already signed in: skip the form.
+  Future<AuthDestination> restoreSession() => _run(() async {
+    if (!await LoginApiService.isLoggedIn()) return AuthDestination.stay;
+    return _route();
+  });
+
+  Future<AuthDestination> submit({
     required String email,
     required String password,
+    required String code,
     required String role,
-  }) async {
-    try {
-      _log('Starting email authentication.');
-
-      final bool success = await LoginApiService.loginWithEmail(
-        email: email,
-        password: password,
-        role: role,
-      );
-
-      if (!success) {
-        throw Exception('Email/password authentication failed.');
+  }) {
+    final user = email.trim().toLowerCase();
+    return _run(() async {
+      if (mode == AuthMode.signUp) {
+        final confirmed = await LoginApiService.signUp(user, password);
+        if (!confirmed) {
+          mode = AuthMode.verify;
+          return AuthDestination.stay;
+        }
+      } else if (mode == AuthMode.verify) {
+        await LoginApiService.confirmSignUp(user, code.trim());
       }
-
-      _log('Email authentication successful.');
-
-      return await _fetchPatientProfile();
-    } catch (e, stackTrace) {
-      _log('Email authentication failed: $e');
-      _log('Stack trace: $stackTrace');
-      rethrow;
-    }
+      mode = AuthMode.signIn;
+      return _login(user, password, role);
+    });
   }
 
-  /// Google authentication.
-  Future<Map<String, dynamic>?> loginWithGoogle({
-    required String role,
-  }) async {
+  Future<AuthDestination> signInWithGoogle({required String role}) =>
+      _run(() async {
+        await Storage.clearProfileData();
+        final signedIn = await LoginApiService.loginWithGoogle(role: role);
+        return signedIn ? _route() : AuthDestination.stay;
+      });
+
+  Future<AuthDestination> resendCode(String email) => _run(() async {
+    await LoginApiService.resendCode(email.trim().toLowerCase());
+    return AuthDestination.stay;
+  });
+
+  Future<AuthDestination> _login(
+      String email, String password, String role) async {
+    // Never show a previous user's cached profile.
+    await Storage.clearProfileData();
     try {
-      _log('Starting Google authentication.');
-
-      final bool success =
-      await LoginApiService.loginWithGoogle(role: role);
-
-      if (!success) {
-        throw Exception('Google sign-in was not completed.');
-      }
-
-      _log('Google authentication successful.');
-
-      return await _fetchPatientProfile();
-    } catch (e, stackTrace) {
-      _log('Google authentication failed: $e');
-      _log('Stack trace: $stackTrace');
-      rethrow;
+      await LoginApiService.loginWithEmail(
+          email: email, password: password, role: role);
+    } catch (e) {
+      if (!_matches(e, ['usernotconfirmed', 'not confirmed'])) rethrow;
+      await LoginApiService.resendCode(email);
+      mode = AuthMode.verify;
+      return AuthDestination.stay;
     }
+    return _route();
   }
 
-  /// Retrieves patient profile through LoginApiService.
-  Future<Map<String, dynamic>?> _fetchPatientProfile() async {
-    try {
-      _log('Requesting patient profile.');
-
-      final Map<String, dynamic>? profileData =
-      await LoginApiService.fetchPatientProfile();
-
-      if (profileData == null) {
-        _log('Patient profile does not exist.');
-        return null;
-      }
-
-      _log('Patient profile retrieved successfully.');
-      return profileData;
-    } catch (e, stackTrace) {
-      _log('Patient profile retrieval failed: $e');
-      _log('Stack trace: $stackTrace');
-      rethrow;
+  /// The database decides, so an existing user never repeats onboarding.
+  /// Network and server errors throw, so they never count as "new user".
+  Future<AuthDestination> _route() async {
+    final profile = await LoginApiService.fetchPatientProfile();
+    if (profile == null || !isProfileComplete(profile)) {
+      return AuthDestination.onboarding;
     }
+    dashboard = DashboardArgs.fromProfile(profile);
+    return AuthDestination.dashboard;
   }
 
-  /// Checks required onboarding fields.
-  bool isProfileComplete(Map<String, dynamic> profileData) {
-    final age = profileData['age'];
-    final firstDayOfPeriod =
-    profileData['first_day_of_period'];
-    final cycleLength = profileData['cycle_length'];
-    final periodDuration = profileData['period_duration'];
+  bool isProfileComplete(Map<String, dynamic> profile) => [
+    'age',
+    'first_day_of_period',
+    'cycle_length',
+    'period_duration',
+  ].every((key) => '${profile[key] ?? ''}'.trim().isNotEmpty);
 
-    return age != null &&
-        firstDayOfPeriod != null &&
-        cycleLength != null &&
-        periodDuration != null;
+  bool _matches(Object e, List<String> needles) {
+    final text = e.toString().toLowerCase();
+    return needles.any(text.contains);
+  }
+
+  String _messageFor(Object e) {
+    // Same message for both, matching the "new user tries sign in" case.
+    if (_matches(e, [
+      'notauthorized',
+      'incorrect username or password',
+      'usernotfound',
+      'user does not exist',
+    ])) {
+      return 'Incorrect email or password.';
+    }
+    if (_matches(e, ['usernameexists', 'already exists'])) {
+      accountExists = true;
+      return 'An account with this email already exists. Please sign in.';
+    }
+    if (_matches(e, ['invalidpassword', 'password did not conform'])) {
+      return 'Use upper and lower case letters, a number and a symbol.';
+    }
+    if (_matches(e, ['codemismatch', 'expiredcode', 'verification code'])) {
+      return 'That code is wrong or has expired.';
+    }
+    if (_matches(e, ['socketexception', 'failed host lookup', 'timeout'])) {
+      return 'No connection. Check your internet and try again.';
+    }
+    return 'Something went wrong. Please try again.';
+  }
+
+  Future<AuthDestination> _run(
+      Future<AuthDestination> Function() action) async {
+    if (isLoading) return AuthDestination.stay;
+    isLoading = true;
+    errorMessage = null;
+    accountExists = false;
+    notifyListeners();
+
+    try {
+      return await action();
+    } catch (e) {
+      debugPrint('[AuthSignupViewModel] $e');
+      errorMessage = _messageFor(e);
+      return AuthDestination.stay;
+    } finally {
+      isLoading = false;
+      notifyListeners();
+    }
   }
 }

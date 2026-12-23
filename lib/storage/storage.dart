@@ -1,4 +1,3 @@
-
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -13,6 +12,7 @@ class Storage {
 
   static const String _profileKey = 'patient_profile_data';
   static const String _roleKey = 'patient_role';
+  static const String _emailKey = 'patient_email';
 
   static Future<void> saveIdToken(String idToken) async {
     if (idToken.trim().isEmpty) {
@@ -78,9 +78,24 @@ class Storage {
     return _secureStorage.read(key: _roleKey);
   }
 
+  /// Email typed on the sign-in screen. Used only as a fallback when the ID
+  /// token has no `email` claim. The password is never stored.
+  static Future<void> saveEmail(String email) async {
+    await _secureStorage.write(key: _emailKey, value: email);
+  }
+
+  static Future<String?> getEmail() async {
+    return _secureStorage.read(key: _emailKey);
+  }
+
+  static Future<void> clearEmail() async {
+    await _secureStorage.delete(key: _emailKey);
+  }
+
   static Future<void> clearProfileData() async {
     await _secureStorage.delete(key: _profileKey);
     await _secureStorage.delete(key: _roleKey);
+    await _secureStorage.delete(key: _emailKey);
   }
 
   static Future<void> clearAllStorage() async {
