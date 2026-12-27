@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:ferti_360/storage/error_rectifier.dart';
 import 'package:ferti_360/storage/base_viewmodel.dart';
 import 'onboarding_data.dart';
 
@@ -6,7 +7,9 @@ class OnboardingCycleInfoViewModel extends BaseViewModel {
   OnboardingCycleInfoViewModel({
     required this.draft,
     DateTime Function()? clock,
-  }) : _clock = clock ?? DateTime.now;
+  }) : _clock = clock ?? DateTime.now {
+    errors.addListener(notifyListeners);
+  }
 
   static const int minCycleLength = 21;
   static const int maxCycleLength = 35;
@@ -16,6 +19,7 @@ class OnboardingCycleInfoViewModel extends BaseViewModel {
   final OnboardingData draft;
   final DateTime Function() _clock;
 
+  final ErrorRectifier errors = ErrorRectifier();
   final TextEditingController cycleLengthController = TextEditingController();
   final TextEditingController periodLengthController = TextEditingController();
 
@@ -33,12 +37,13 @@ class OnboardingCycleInfoViewModel extends BaseViewModel {
   /// Placeholder shown until a date is picked.
   String get dateText {
     final date = _selectedDate;
-    if (date == null) return '15-09-2025';
+    if (date == null) return '';
     return '${date.day.toString().padLeft(2, '0')}-'
         '${date.month.toString().padLeft(2, '0')}-${date.year}';
   }
 
   void selectDate(DateTime date) {
+    errors.clear('date');
     if (date == _selectedDate) return;
     _selectedDate = DateTime(date.year, date.month, date.day);
     notifyListeners();
@@ -82,13 +87,14 @@ class OnboardingCycleInfoViewModel extends BaseViewModel {
     return null;
   }
 
-  /// Returns null when any field is invalid.
+  /// Returns null and records the errors when any field is invalid.
   OnboardingData? buildDraft() {
-    if (dateError != null ||
-        validateCycleLength(cycleLengthController.text) != null ||
-        validatePeriodDuration(periodLengthController.text) != null) {
-      return null;
-    }
+    final valid = errors.validate({
+      'date': dateError,
+      'cycle': validateCycleLength(cycleLengthController.text),
+      'period': validatePeriodDuration(periodLengthController.text),
+    });
+    if (!valid) return null;
     return draft.copyWith(
       firstDayOfPeriod: _selectedDate,
       cycleLength: int.parse(cycleLengthController.text.trim()),
@@ -98,6 +104,7 @@ class OnboardingCycleInfoViewModel extends BaseViewModel {
 
   @override
   void dispose() {
+    errors.dispose();
     cycleLengthController.dispose();
     periodLengthController.dispose();
     super.dispose();

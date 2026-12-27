@@ -30,13 +30,18 @@ class _CalendarContentState extends State<CalendarContent> {
   }
 
   Future<void> _openDailyLog() async {
-    final result = await showModalBottomSheet<dynamic>(
+    final day = _vm.selectedDay;
+    await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      enableDrag: false,
       backgroundColor: Colors.transparent,
-      builder: (_) => DailyLogModalView(selectedDate: _vm.selectedDay),
+      builder: (_) => DailyLogModalView(
+        selectedDate: day,
+        initialLog: _vm.logFor(day),
+        onSave: _vm.saveLog,
+      ),
     );
-    if (mounted && result is Map) _vm.applyLogResult(result);
   }
 
   @override
@@ -102,6 +107,7 @@ class _CalendarContentState extends State<CalendarContent> {
   Widget _summary() {
     final index = _vm.cycleDayIndex(_vm.today);
     final next = _vm.nextPeriod;
+    final inPeriod = _vm.phaseFor(_vm.today) == CyclePhase.period;
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 16, 20, 4),
       child: Column(
@@ -114,6 +120,8 @@ class _CalendarContentState extends State<CalendarContent> {
             size: 20,
             weight: FontWeight.w700,
           ),
+          if (inPeriod)
+            _text('You are on your period', weight: FontWeight.w600),
           if (next != null)
             _text('Next period expected around ${_shortDate(next)}',
                 color: AppColors.secondaryTextColor),
@@ -171,7 +179,7 @@ class _CalendarContentState extends State<CalendarContent> {
 
     Border? border;
     if (selected) {
-      border = Border.all(color: AppColors.textColor, width: 2);
+      border = Border.all(color: AppColors.primaryTeal, width: 2);
     } else if (phase == CyclePhase.predictedPeriod) {
       border = Border.all(color: AppColors.periodColor, width: 1.5);
     } else if (isToday) {
@@ -194,8 +202,6 @@ class _CalendarContentState extends State<CalendarContent> {
                 const Icon(Icons.medication, size: 11, color: _medicationColor),
               if (_vm.hasSymptoms(day))
                 Icon(Icons.circle, size: 7, color: AppColors.symptomsColor),
-              if (_vm.isPeriodStart(day))
-                const Icon(Icons.circle, size: 6, color: Colors.black),
             ],
           ),
         ],
@@ -226,7 +232,6 @@ class _CalendarContentState extends State<CalendarContent> {
               'Predicted period'),
           _legendItem(Icons.circle, AppColors.fertileColor, 'Fertile window'),
           _legendItem(Icons.circle, AppColors.ovulationColor, 'Ovulation'),
-          _legendItem(Icons.circle, Colors.black, 'Period start'),
           _legendItem(
               Icons.circle, AppColors.symptomsColor, 'Symptoms logged'),
           _legendItem(Icons.medication, _medicationColor, 'Medication'),
@@ -235,11 +240,33 @@ class _CalendarContentState extends State<CalendarContent> {
     );
   }
 
+  List<Widget> _loggedDetails(Map<String, dynamic> log) {
+    String value(String key) => log[key]?.toString() ?? '';
+    final symptoms = (log['symptoms'] as List? ?? const []).join(', ');
+    final lines = [
+      if (value('period_flow').isNotEmpty)
+        'Period flow: ${value('period_flow')}',
+      if (log['ovulation_test'] == true) 'Ovulation test: Positive',
+      if (symptoms.isNotEmpty) 'Symptoms: $symptoms',
+      if (value('other_symptoms').isNotEmpty)
+        'Notes: ${value('other_symptoms')}',
+      if (value('mood').isNotEmpty) 'Mood: ${value('mood')}',
+      if (value('sleep').isNotEmpty) 'Sleep: ${value('sleep')} hours',
+      if (value('weight').isNotEmpty) 'Weight: ${value('weight')} lbs',
+    ];
+    return [
+      const SizedBox(height: 8),
+      _text('Your log', weight: FontWeight.w600),
+      for (final line in lines) _text(line),
+    ];
+  }
+
   Widget _dayDetails() {
     final day = _vm.selectedDay;
     final index = _vm.cycleDayIndex(day);
     final medications = _vm.medicationsFor(day);
     final symptoms = _vm.usualSymptomsFor(day);
+    final log = _vm.logFor(day);
     final phase = switch (_vm.phaseFor(day)) {
       CyclePhase.period => 'Period',
       CyclePhase.predictedPeriod => 'Predicted period',
@@ -264,6 +291,7 @@ class _CalendarContentState extends State<CalendarContent> {
               ].join(', '),
               color: AppColors.secondaryTextColor,
             ),
+            if (log != null) ..._loggedDetails(log),
             const SizedBox(height: 8),
             if (medications.isEmpty)
               _text('No medication scheduled.')
@@ -292,7 +320,7 @@ class _CalendarContentState extends State<CalendarContent> {
             const SizedBox(height: 12),
             FilledButton(
               onPressed: day.isAfter(_vm.today) ? null : _openDailyLog,
-              child: const Text('Log this day'),
+              child: Text(log == null ? 'Log this day' : 'Edit log'),
             ),
           ],
         ),

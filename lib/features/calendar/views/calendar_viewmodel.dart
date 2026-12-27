@@ -1,7 +1,8 @@
 import 'package:flutter/foundation.dart';
 
-// Adjust this path to wherever storage.dart lives in your project.
+// Adjust these paths to match your project.
 import 'package:ferti_360/storage/storage.dart';
+import 'package:ferti_360/features/onboarding/views/onboarding_api_service.dart';
 
 enum CyclePhase { none, period, predictedPeriod, fertile, ovulation }
 
@@ -15,6 +16,10 @@ DateTime? parseDate(dynamic value) {
   return parsed == null ? null : dateOnly(parsed);
 }
 
+String dateKey(DateTime d) => '${d.year.toString().padLeft(4, '0')}-'
+    '${d.month.toString().padLeft(2, '0')}-'
+    '${d.day.toString().padLeft(2, '0')}';
+
 int daysBetween(DateTime from, DateTime to) =>
     DateTime.utc(to.year, to.month, to.day)
         .difference(DateTime.utc(from.year, from.month, from.day))
@@ -27,6 +32,9 @@ abstract final class CycleRules {
   static const int fertileDaysAfterOvulation = 1;
   static const int preMenstrualDays = 7;
   static const int postMenstrualDays = 5;
+
+  /// Bleeding this many days after a period ends still belongs to it.
+  static const int sameBleedGapDays = 2;
 }
 
 class Medication {
@@ -64,12 +72,16 @@ class Medication {
 }
 
 class CalendarViewModel extends ChangeNotifier {
+  CalendarViewModel({OnboardingApiService? api})
+      : _api = api ?? OnboardingApiService();
+
+  final OnboardingApiService _api;
+
   bool isLoading = true;
   String? errorMessage;
 
-  DateTime? periodStart;
-  late int cycleLength;
-  late int periodDuration;
+  int cycleLength = 0;
+  int periodDuration = 0;
   List<Medication> medications = [];
   Map<String, List<String>> usualSymptoms = {};
 
@@ -77,10 +89,14 @@ class CalendarViewModel extends ChangeNotifier {
   late DateTime selectedDay = today;
   late DateTime focusedDay = today;
 
-  // Logs made in this session.
-  final Set<DateTime> _symptomDays = {};
-  final Set<DateTime> _bleedingDays = {};
-  final Set<DateTime> _confirmedStarts = {};
+  /// The period date given at onboarding.
+  DateTime? _baselineStart;
+
+  /// Saved daily logs, keyed by yyyy-MM-dd.
+  Map<String, Map<String, dynamic>> _logs = {};
+
+  /// Every known period start, oldest first.
+  List<DateTime> _periodStarts = [];
 
   bool _disposed = false;
 
@@ -116,8 +132,10 @@ class CalendarViewModel extends ChangeNotifier {
 
   /// Returns false if a value needed for the calendar is missing.
   bool _applyProfile(Map<String, dynamic> p) {
-    periodStart = parseDate(p['first_day_of_period']);
+    _baselineStart = parseDate(
+        p['onboarding_period_start'] ?? p['first_day_of_period']);
 
+    // The user's average cycle length, as stored in their profile.
     cycleLength = (p['cycle_length'] as num?)?.toInt() ?? 0;
     periodDuration = (p['period_duration'] as num?)?.toInt() ?? 0;
 
@@ -128,20 +146,87 @@ class CalendarViewModel extends ChangeNotifier {
 
     final grouped = p['categorized_symptoms'];
     usualSymptoms = grouped is Map
-        ? grouped.map((key, value) => MapEntry(
-        key.toString(),
+        ? grouped.map((key, value) => MapEntry(key.toString(),
         (value as List? ?? const []).map((s) => s.toString()).toList()))
         : {};
 
-    return periodStart != null && cycleLength > 0 && periodDuration > 0;
+    final logs = p['daily_logs'];
+    _logs = {
+      if (logs is Map)
+        for (final e in logs.entries)
+          if (e.value is Map)
+            e.key.toString(): Map<String, dynamic>.from(e.value as Map),
+    };
+
+    _periodStarts = _startsFrom(_logs);
+
+    return _periodStarts.isNotEmpty && cycleLength > 0 && periodDuration > 0;
   }
+
+  /// Works out period starts from the onboarding date and logged flow.
+  /// Any logged flow, including spotting, can start a period.
+  List<DateTime> _startsFrom(Map<String, Map<String, dynamic>> logs) {
+    final bleeding = <DateTime>[
+      if (_baselineStart != null) _baselineStart!,
+      for (final e in logs.entries)
+        if (e.value['period_flow'] != null &&
+            parseDate(e.key) != null)
+          parseDate(e.key)!,
+    ]..sort();
+
+    final starts = <DateTime>[];
+    DateTime? lastBleed;
+    for (final day in bleeding) {
+      if (starts.isEmpty) {
+        starts.add(day);
+      } else {
+        final s = starts.last;
+        var end = DateTime(s.year, s.month, s.day + periodDuration - 1);
+        if (lastBleed!.isAfter(end)) end = lastBleed;
+        if (daysBetween(end, day) > CycleRules.sameBleedGapDays) {
+          starts.add(day);
+        }
+      }
+      lastBleed = day;
+    }
+    return starts;
+  }
+
+  /// Sends one day's log to the server, then refreshes the calendar.
+  /// Throws if the update fails, leaving the calendar unchanged.
+  Future<void> saveLog(Map<String, dynamic> result) async {
+    final date = dateOnly(result['date'] as DateTime);
+    final entry = Map<String, dynamic>.from(result)..remove('date');
+    final isEmpty = entry.values.every((v) =>
+    v == null || v == false || v == '' || (v is List && v.isEmpty));
+
+    final logs = Map<String, Map<String, dynamic>>.from(_logs);
+    if (isEmpty) {
+      logs.remove(dateKey(date));
+    } else {
+      logs[dateKey(date)] = entry;
+    }
+    final starts = _startsFrom(logs);
+
+    final profile = await _api.updatePatientProfile({
+      'daily_logs': logs,
+      if (_baselineStart != null)
+        'onboarding_period_start': dateKey(_baselineStart!),
+      if (starts.isNotEmpty) 'first_day_of_period': dateKey(starts.last),
+    });
+
+    _applyProfile(profile);
+    _notify();
+  }
+
+  Map<String, dynamic>? logFor(DateTime day) => _logs[dateKey(day)];
 
   /// Latest known period start on or before [day].
   DateTime? _anchorFor(DateTime day) {
     DateTime? anchor;
-    for (final start in [periodStart, ..._confirmedStarts]) {
-      if (start == null || start.isAfter(day)) continue;
-      if (anchor == null || start.isAfter(anchor)) anchor = start;
+    for (final start in _periodStarts) {
+      if (start.isAfter(day)) break;
+      anchor = start;
     }
     return anchor;
   }
@@ -155,7 +240,7 @@ class CalendarViewModel extends ChangeNotifier {
 
   CyclePhase phaseFor(DateTime day) {
     final date = dateOnly(day);
-    if (_bleedingDays.contains(date)) return CyclePhase.period;
+    if (logFor(date)?['period_flow'] != null) return CyclePhase.period;
 
     final index = cycleDayIndex(date);
     if (index == null) return CyclePhase.none;
@@ -184,10 +269,13 @@ class CalendarViewModel extends ChangeNotifier {
         anchor.year, anchor.month, anchor.day + cycles * cycleLength);
   }
 
-  /// One cycle before the recorded period.
+  /// One cycle before the earliest period or log.
   DateTime get firstDay {
-    final start = periodStart!.isBefore(today) ? periodStart! : today;
-    return DateTime(start.year, start.month, start.day - cycleLength);
+    var first = today;
+    for (final d in [..._periodStarts, ..._logs.keys.map(parseDate)]) {
+      if (d != null && d.isBefore(first)) first = d;
+    }
+    return DateTime(first.year, first.month, first.day - cycleLength);
   }
 
   /// End of the month holding the last medication or the following cycle.
@@ -223,32 +311,16 @@ class CalendarViewModel extends ChangeNotifier {
   List<Medication> medicationsFor(DateTime day) =>
       medications.where((m) => m.isDueOn(dateOnly(day))).toList();
 
-  bool hasSymptoms(DateTime day) => _symptomDays.contains(dateOnly(day));
-
-  bool isPeriodStart(DateTime day) =>
-      dateOnly(day) == periodStart || _confirmedStarts.contains(dateOnly(day));
+  bool hasSymptoms(DateTime day) {
+    final log = logFor(day);
+    if (log == null) return false;
+    return (log['symptoms'] as List? ?? const []).isNotEmpty ||
+        (log['other_symptoms']?.toString() ?? '').isNotEmpty;
+  }
 
   void selectDay(DateTime selected, DateTime focused) {
     selectedDay = dateOnly(selected);
     focusedDay = focused;
-    _notify();
-  }
-
-  void applyLogResult(Map<dynamic, dynamic> result) {
-    final raw = result['date'];
-    if (raw is! DateTime) return;
-    final date = dateOnly(raw);
-
-    if ((result['symptoms'] as List? ?? const []).isNotEmpty) {
-      _symptomDays.add(date);
-    }
-    final flow = result['period_flow']?.toString() ?? '';
-    if (flow.isNotEmpty) _bleedingDays.add(date);
-    if (result['is_period_start'] == true ||
-        result['period_start'] == true ||
-        result['isPeriodStart'] == true) {
-      _confirmedStarts.add(date);
-    }
     _notify();
   }
 

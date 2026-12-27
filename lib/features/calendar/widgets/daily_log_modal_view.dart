@@ -4,14 +4,21 @@ import 'package:ferti_360/core/constants/app_colors.dart';
 class DailyLogModalView extends StatefulWidget {
   final DateTime selectedDate;
 
+  /// What was saved for this date earlier, if anything.
+  final Map<String, dynamic>? initialLog;
+
+  /// Saves the log. Should throw if saving fails.
+  final Future<void> Function(Map<String, dynamic> log) onSave;
+
   const DailyLogModalView({
     super.key,
     required this.selectedDate,
+    required this.onSave,
+    this.initialLog,
   });
 
   @override
-  State<DailyLogModalView> createState() =>
-      _DailyLogModalViewState();
+  State<DailyLogModalView> createState() => _DailyLogModalViewState();
 }
 
 class _DailyLogModalViewState extends State<DailyLogModalView> {
@@ -19,13 +26,30 @@ class _DailyLogModalViewState extends State<DailyLogModalView> {
   bool _positiveOvulationTest = false;
   final Set<String> _selectedSymptoms = {};
   String? _selectedMood;
+  bool _saving = false;
+  String? _saveError;
 
   final TextEditingController _sleepController = TextEditingController();
   final TextEditingController _weightController = TextEditingController();
-  final TextEditingController _otherSymptomsController = TextEditingController();
+  final TextEditingController _otherSymptomsController =
+  TextEditingController();
   final ScrollController _scrollController = ScrollController();
 
-  // Format selected date
+  @override
+  void initState() {
+    super.initState();
+    final log = widget.initialLog;
+    if (log == null) return;
+    _selectedPeriodFlow = log['period_flow']?.toString();
+    _positiveOvulationTest = log['ovulation_test'] == true;
+    _selectedSymptoms.addAll(
+        (log['symptoms'] as List? ?? const []).map((s) => s.toString()));
+    _selectedMood = log['mood']?.toString();
+    _sleepController.text = log['sleep']?.toString() ?? '';
+    _weightController.text = log['weight']?.toString() ?? '';
+    _otherSymptomsController.text = log['other_symptoms']?.toString() ?? '';
+  }
+
   String _formatDate(DateTime date) {
     const months = [
       'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
@@ -34,7 +58,6 @@ class _DailyLogModalViewState extends State<DailyLogModalView> {
     return '${months[date.month - 1]} ${date.day}, ${date.year}';
   }
 
-  // Section title
   Widget _buildSectionTitle(String title) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
@@ -49,93 +72,139 @@ class _DailyLogModalViewState extends State<DailyLogModalView> {
     );
   }
 
-  // Reusable selection chip
+  // Selected: filled teal with a tick. Unselected: white with a grey outline.
   Widget _buildChipButton({
     required String label,
     required bool isSelected,
     required VoidCallback onTap,
-    Color? selectedColor,
   }) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(
-          horizontal: 16,
-          vertical: 10,
-        ),
-        decoration: BoxDecoration(
-          color: isSelected
-              ? (selectedColor ?? AppColors.primaryTeal)
-              : const Color(0xFFF0F0F0),
-          borderRadius: BorderRadius.circular(20),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 14,
-            fontWeight: FontWeight.w500,
-            color: isSelected
-                ? Colors.white
-                : AppColors.textGrey,
+    return Semantics(
+      button: true,
+      selected: isSelected,
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+          decoration: BoxDecoration(
+            color: isSelected ? AppColors.primaryTeal : Colors.white,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(
+              color: isSelected
+                  ? AppColors.primaryTeal
+                  : const Color(0xFFD0D0D0),
+              width: 1.5,
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (isSelected) ...[
+                const Icon(Icons.check, size: 16, color: Colors.white),
+                const SizedBox(width: 4),
+              ],
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                  color: isSelected ? Colors.white : AppColors.textGrey,
+                ),
+              ),
+            ],
           ),
         ),
       ),
     );
   }
 
-  // Reusable text field
-  Widget _buildTextField({
-    required TextEditingController controller,
-    required String hint,
-  }) {
-    return SizedBox(
-      width: 100,
-      child: TextField(
-        controller: controller,
-        keyboardType: const TextInputType.numberWithOptions(
-          decimal: true,
-        ),
-        textAlign: TextAlign.center,
-        decoration: InputDecoration(
-          hintText: hint,
-          hintStyle: const TextStyle(
-            color: Color(0xFFB0B0B0),
-            fontSize: 14,
+  Widget _buildChips(
+      List<String> options,
+      bool Function(String) isSelected,
+      void Function(String) toggle,
+      ) {
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        for (final option in options)
+          _buildChipButton(
+            label: option,
+            isSelected: isSelected(option),
+            onTap: () => setState(() => toggle(option)),
           ),
-          filled: true,
-          fillColor: const Color(0xFFF0F0F0),
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
-            borderSide: BorderSide.none,
+      ],
+    );
+  }
+
+  InputDecoration _fieldDecoration({String? hint, String? label}) {
+    return InputDecoration(
+      hintText: hint,
+      labelText: label,
+      hintStyle: const TextStyle(color: Color(0xFFB0B0B0), fontSize: 14),
+      labelStyle: const TextStyle(color: AppColors.textGrey),
+      filled: true,
+      fillColor: const Color(0xFFF0F0F0),
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(12),
+        borderSide: BorderSide.none,
+      ),
+      contentPadding:
+      const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+    );
+  }
+
+  Widget _buildNumberField(
+      String title, TextEditingController controller, String hint) {
+    return Expanded(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _buildSectionTitle(title),
+          SizedBox(
+            width: 100,
+            child: TextField(
+              controller: controller,
+              keyboardType:
+              const TextInputType.numberWithOptions(decimal: true),
+              textAlign: TextAlign.center,
+              decoration: _fieldDecoration(hint: hint),
+            ),
           ),
-          contentPadding: const EdgeInsets.symmetric(
-            horizontal: 16,
-            vertical: 12,
-          ),
-        ),
+        ],
       ),
     );
   }
 
-  // Save daily log and return data to calendar
-  void _handleSave() {
-    final Map<String, dynamic> result = {
-      'date': DateTime(
-        widget.selectedDate.year,
-        widget.selectedDate.month,
-        widget.selectedDate.day,
-      ),
-      'period_flow': _selectedPeriodFlow,
-      'ovulation_test': _positiveOvulationTest,
-      'symptoms': _selectedSymptoms.toList(),
-      'other_symptoms': _otherSymptomsController.text.trim(),
-      'mood': _selectedMood,
-      'sleep': _sleepController.text.trim(),
-      'weight': _weightController.text.trim(),
-    };
+  Future<void> _handleSave() async {
+    setState(() {
+      _saving = true;
+      _saveError = null;
+    });
 
-    // Return saved data to CalendarContent
-    Navigator.pop(context, result);
+    try {
+      await widget.onSave({
+        'date': DateTime(
+          widget.selectedDate.year,
+          widget.selectedDate.month,
+          widget.selectedDate.day,
+        ),
+        'period_flow': _selectedPeriodFlow,
+        'ovulation_test': _positiveOvulationTest,
+        'symptoms': _selectedSymptoms.toList(),
+        'other_symptoms': _otherSymptomsController.text.trim(),
+        'mood': _selectedMood,
+        'sleep': _sleepController.text.trim(),
+        'weight': _weightController.text.trim(),
+      });
+      if (mounted) Navigator.pop(context);
+    } catch (e) {
+      debugPrint('[DailyLogModalView] Save failed: $e');
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _saveError = 'Could not save. Check your connection and try again.';
+      });
+    }
   }
 
   @override
@@ -149,32 +218,25 @@ class _DailyLogModalViewState extends State<DailyLogModalView> {
 
   @override
   Widget build(BuildContext context) {
-    final List<String> availableSymptoms = [
+    const symptoms = [
       'Cramps', 'Headache', 'Fatigue', 'Bloating', 'Nausea',
-      'Tender Breasts', 'Acne', 'Backache', 'Mood Swings', 'Dizziness', 'Insomnia',
+      'Tender Breasts', 'Acne', 'Backache', 'Mood Swings', 'Dizziness',
+      'Insomnia',
     ];
-
-    final List<String> availableMoods = [
-      'Happy', 'Calm', 'Anxious', 'Moody', 'Sad', 'Energetic',
-    ];
+    const moods = ['Happy', 'Calm', 'Anxious', 'Moody', 'Sad', 'Energetic'];
+    final buttonShape =
+    RoundedRectangleBorder(borderRadius: BorderRadius.circular(12));
 
     return Container(
       height: MediaQuery.of(context).size.height * 0.85,
       decoration: const BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.only(
-          topLeft: Radius.circular(24),
-          topRight: Radius.circular(24),
-        ),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
       child: Column(
         children: [
-          // Header
           Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: 20,
-              vertical: 16,
-            ),
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
             child: Row(
               children: [
                 Expanded(
@@ -190,209 +252,103 @@ class _DailyLogModalViewState extends State<DailyLogModalView> {
                 IconButton(
                   icon: const Icon(Icons.close),
                   onPressed: () => Navigator.pop(context),
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints(),
                 ),
               ],
             ),
           ),
-
-          // Scrollable content
           Expanded(
             child: Scrollbar(
               controller: _scrollController,
-              thumbVisibility: false,
-              thickness: 4,
-              radius: const Radius.circular(2),
               child: SingleChildScrollView(
                 controller: _scrollController,
                 padding: const EdgeInsets.all(20),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    // Period Flow
                     _buildSectionTitle('Period Flow'),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        'Spotting', 'Light', 'Medium', 'Heavy',
-                      ].map((flow) {
-                        return _buildChipButton(
-                          label: flow,
-                          isSelected: _selectedPeriodFlow == flow,
-                          onTap: () {
-                            setState(() {
-                              _selectedPeriodFlow = flow;
-                            });
-                          },
-                        );
-                      }).toList(),
+                    // Tap a selected option again to clear it.
+                    _buildChips(
+                      const ['Spotting', 'Light', 'Medium', 'Heavy'],
+                          (v) => _selectedPeriodFlow == v,
+                          (v) => _selectedPeriodFlow =
+                      _selectedPeriodFlow == v ? null : v,
                     ),
-
                     const SizedBox(height: 24),
-
-                    // Ovulation Test
                     _buildSectionTitle('Ovulation Test'),
-                    _buildChipButton(
-                      label: 'Positive Test',
-                      isSelected: _positiveOvulationTest,
-                      onTap: () {
-                        setState(() {
-                          _positiveOvulationTest = !_positiveOvulationTest;
-                        });
+                    _buildChips(
+                      const ['Positive Test'],
+                          (_) => _positiveOvulationTest,
+                          (_) => _positiveOvulationTest = !_positiveOvulationTest,
+                    ),
+                    const SizedBox(height: 24),
+                    _buildSectionTitle('Symptoms'),
+                    _buildChips(
+                      symptoms,
+                      _selectedSymptoms.contains,
+                          (v) {
+                        if (!_selectedSymptoms.remove(v)) {
+                          _selectedSymptoms.add(v);
+                        }
                       },
                     ),
-
-                    const SizedBox(height: 24),
-
-                    // Symptoms
-                    _buildSectionTitle('Symptoms'),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: availableSymptoms.map((symptom) {
-                        return _buildChipButton(
-                          label: symptom,
-                          isSelected: _selectedSymptoms.contains(symptom),
-                          onTap: () {
-                            setState(() {
-                              if (_selectedSymptoms.contains(symptom)) {
-                                _selectedSymptoms.remove(symptom);
-                              } else {
-                                _selectedSymptoms.add(symptom);
-                              }
-                            });
-                          },
-                        );
-                      }).toList(),
-                    ),
-
                     const SizedBox(height: 16),
-
-                    // Other Symptoms
                     TextField(
                       controller: _otherSymptomsController,
                       maxLines: 2,
-                      decoration: InputDecoration(
-                        labelText: 'Other Symptoms / Notes',
-                        labelStyle: const TextStyle(
-                          color: AppColors.textGrey,
-                        ),
-                        filled: true,
-                        fillColor: const Color(0xFFF0F0F0),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          borderSide: BorderSide.none,
-                        ),
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 14,
-                        ),
-                      ),
+                      decoration: _fieldDecoration(
+                          label: 'Other Symptoms / Notes'),
                     ),
-
                     const SizedBox(height: 24),
-
-                    // Mood
                     _buildSectionTitle('Mood'),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: availableMoods.map((mood) {
-                        return _buildChipButton(
-                          label: mood,
-                          isSelected: _selectedMood == mood,
-                          onTap: () {
-                            setState(() {
-                              _selectedMood = mood;
-                            });
-                          },
-                        );
-                      }).toList(),
+                    _buildChips(
+                      moods,
+                          (v) => _selectedMood == v,
+                          (v) => _selectedMood = _selectedMood == v ? null : v,
                     ),
-
                     const SizedBox(height: 24),
-
-                    // Sleep and Weight
                     Row(
                       children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              _buildSectionTitle('Sleep (hours)'),
-                              _buildTextField(
-                                controller: _sleepController,
-                                hint: '8',
-                              ),
-                            ],
-                          ),
-                        ),
+                        _buildNumberField(
+                            'Sleep (hours)', _sleepController, '8'),
                         const SizedBox(width: 16),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              _buildSectionTitle('Weight (lbs)'),
-                              _buildTextField(
-                                controller: _weightController,
-                                hint: '140',
-                              ),
-                            ],
-                          ),
-                        ),
+                        _buildNumberField(
+                            'Weight (lbs)', _weightController, '140'),
                       ],
                     ),
-
                     const SizedBox(height: 32),
-
-                    // Cancel and Save buttons
+                    if (_saveError != null) ...[
+                      Text(_saveError!,
+                          style: const TextStyle(color: Colors.red)),
+                      const SizedBox(height: 12),
+                    ],
                     Row(
                       children: [
                         Expanded(
                           child: OutlinedButton(
-                            onPressed: () => Navigator.pop(context),
+                            onPressed: _saving
+                                ? null
+                                : () => Navigator.pop(context),
                             style: OutlinedButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(vertical: 16),
-                              side: const BorderSide(
-                                color: Color(0xFFE0E0E0),
-                                width: 1,
-                              ),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(12),
-                              ),
+                              padding:
+                              const EdgeInsets.symmetric(vertical: 16),
+                              shape: buttonShape,
                             ),
-                            child: const Text(
-                              'Cancel',
-                              style: TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.w600,
-                                color: AppColors.textGrey,
-                              ),
-                            ),
+                            child: const Text('Cancel'),
                           ),
                         ),
                         const SizedBox(width: 12),
                         Expanded(
                           child: ElevatedButton(
-                            onPressed: _handleSave,
+                            onPressed: _saving ? null : _handleSave,
                             style: ElevatedButton.styleFrom(
                               backgroundColor: AppColors.primaryTeal,
-                              padding: const EdgeInsets.symmetric(vertical: 16),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(12),
-                              ),
+                              foregroundColor: Colors.white,
+                              padding:
+                              const EdgeInsets.symmetric(vertical: 16),
+                              shape: buttonShape,
                               elevation: 0,
                             ),
-                            child: const Text(
-                              'Save',
-                              style: TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.w600,
-                                color: Colors.white,
-                              ),
-                            ),
+                            child: Text(_saving ? 'Saving…' : 'Save'),
                           ),
                         ),
                       ],

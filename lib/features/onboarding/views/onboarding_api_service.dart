@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'user_identity.dart';
 import 'package:ferti_360/storage/api_client.dart';
@@ -36,20 +37,48 @@ class OnboardingApiService implements OnboardingRepository {
     Future<String?> Function()? readIdToken,
     Future<String?> Function()? readRole,
     Future<String?> Function()? readEmail,
+    Future<Map<String, dynamic>?> Function()? readProfile,
     Future<void> Function(Map<String, dynamic> profile)? cacheProfile,
   })  : _writePatient = patientWriter ?? ApiClient.createOrUpdatePatient,
         _readIdToken = readIdToken ?? Storage.getIdToken,
         _readRole = readRole ?? Storage.getRole,
         _readEmail = readEmail ?? Storage.getEmail,
+        _readProfile = readProfile ?? Storage.getProfileData,
         _cacheProfile = cacheProfile ?? Storage.saveProfileData;
 
   final PatientWriter _writePatient;
   final Future<String?> Function() _readIdToken;
   final Future<String?> Function() _readRole;
   final Future<String?> Function() _readEmail;
+  final Future<Map<String, dynamic>?> Function() _readProfile;
   final Future<void> Function(Map<String, dynamic> profile) _cacheProfile;
 
+  /// Profile fields that are sent back on an update.
+  static const _profileFields = [
+    'age',
+    'first_day_of_period',
+    'onboarding_period_start',
+    'cycle_length',
+    'period_duration',
+    'selected_symptoms',
+    'categorized_symptoms',
+    'other_issues',
+    'medications',
+    'daily_logs',
+  ];
+
   void _log(String message) => debugPrint('[OnboardingApiService] $message');
+
+  /// Debug builds only, because the body holds personal health data.
+  /// Printed line by line so that Android does not cut off long output.
+  void _logBody(String title, Object? body) {
+    if (!kDebugMode) return;
+    final text = JsonEncoder.withIndent('  ', (v) => v.toString()).convert(body);
+    _log('$title:');
+    for (final line in text.split('\n')) {
+      debugPrint(line);
+    }
+  }
 
   @override
   Future<void> saveOnboardingProfile(OnboardingData data) async {
@@ -59,6 +88,64 @@ class OnboardingApiService implements OnboardingRepository {
       );
     }
 
+    final session = await _readSession();
+    final payload = buildPatientPayload(
+      identity: session.identity,
+      role: session.role,
+      data: data,
+    );
+
+    _log('Creating patient profile.');
+    await _writePatient(idToken: session.token, patientData: payload);
+    _log('Patient profile saved.');
+
+    await _tryCache(payload);
+  }
+
+  /// Applies [changes] to the cached profile, sends the whole profile to the
+  /// server, and returns the updated copy. Throws if the server update fails.
+  Future<Map<String, dynamic>> updatePatientProfile(
+      Map<String, dynamic> changes,
+      ) async {
+    final stored = await _readProfile();
+    if (stored == null) {
+      throw const OnboardingException('No profile found. Please login again.');
+    }
+    final nested = stored['data'];
+    final profile = <String, dynamic>{
+      if (nested is Map) ...Map<String, dynamic>.from(nested),
+      ...stored,
+      ...changes,
+    }..remove('data');
+
+    final session = await _readSession();
+    final payload = <String, dynamic>{
+      'cognitoSub': session.identity.cognitoSub,
+      'email': session.identity.email,
+      'fullName': profile['fullName'] ?? session.identity.fullName,
+      'role': session.role,
+      'authProvider': session.identity.authProvider,
+      for (final field in _profileFields)
+        if (profile[field] != null) field: profile[field],
+    };
+
+    _logBody('Update patient request', payload);
+    try {
+      final response = await _writePatient(
+          idToken: session.token, patientData: payload);
+      _logBody('Update patient response', response);
+    } catch (e) {
+      _log('Update patient failed: $e');
+      rethrow;
+    }
+
+    final updated = <String, dynamic>{...profile, ...payload};
+    await _tryCache(updated);
+    return updated;
+  }
+
+  Future<({String token, UserIdentity identity, String role})>
+  _readSession() async {
     final token = await _readIdToken();
     if (token == null || token.isEmpty) {
       throw const OnboardingException(
@@ -86,20 +173,14 @@ class OnboardingApiService implements OnboardingRepository {
       throw const OnboardingException('User role is unavailable.');
     }
 
-    final payload = buildPatientPayload(
-      identity: identity,
-      role: role,
-      data: data,
-    );
+    return (token: token, identity: identity, role: role);
+  }
 
-    _log('Creating patient profile.');
-    await _writePatient(idToken: token, patientData: payload);
-    _log('Patient profile saved.');
-
-    // The server already has the data; a local cache failure must not make the
-    // user think onboarding failed.
+  // The server already has the data; a local cache failure must not make the
+  // user think saving failed.
+  Future<void> _tryCache(Map<String, dynamic> profile) async {
     try {
-      await _cacheProfile(payload);
+      await _cacheProfile(profile);
     } catch (e) {
       _log('Local profile cache failed: $e');
     }

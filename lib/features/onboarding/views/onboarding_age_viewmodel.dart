@@ -1,12 +1,19 @@
 import 'package:flutter/material.dart';
+import 'package:ferti_360/storage/error_rectifier.dart';
 import 'package:ferti_360/storage/base_viewmodel.dart';
 import 'medication_viewmodel.dart';
 import 'onboarding_data.dart';
 
 class OnboardingAgeViewModel extends BaseViewModel {
+  OnboardingAgeViewModel() {
+    // Screens listening to this viewmodel also rebuild on error changes.
+    errors.addListener(notifyListeners);
+  }
+
   static const int minAge = 18;
   static const int maxAge = 60;
 
+  final ErrorRectifier errors = ErrorRectifier();
   final TextEditingController ageController = TextEditingController();
 
   List<MedicationSchedule> _medications = [];
@@ -43,9 +50,11 @@ class OnboardingAgeViewModel extends BaseViewModel {
     return null;
   }
 
-  /// Returns null when the age is invalid.
+  /// Returns null and records the error when the age is invalid.
   OnboardingData? buildDraft() {
-    if (validateAge(ageController.text) != null) return null;
+    if (!errors.validate({'age': validateAge(ageController.text)})) {
+      return null;
+    }
     return OnboardingData(
       age: int.parse(ageController.text.trim()),
       medications: List<MedicationSchedule>.from(_medications),
@@ -54,6 +63,7 @@ class OnboardingAgeViewModel extends BaseViewModel {
 
   @override
   void dispose() {
+    errors.dispose();
     ageController.dispose();
     super.dispose();
   }

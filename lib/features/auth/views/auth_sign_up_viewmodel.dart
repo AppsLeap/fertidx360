@@ -1,6 +1,6 @@
-import 'package:flutter/foundation.dart';
 import 'package:ferti_360/storage/base_viewmodel.dart';
 import 'package:ferti_360/storage/storage.dart';
+import 'package:ferti_360/storage/error_rectifier.dart';
 import 'login_api_service.dart';
 
 enum AuthMode { signIn, signUp, verify }
@@ -39,70 +39,85 @@ class DashboardArgs {
 class AuthSignupViewModel extends BaseViewModel {
   AuthMode mode = AuthMode.signIn;
   bool isLoading = false;
-  String? errorMessage;
   bool accountExists = false;
   DashboardArgs? dashboard;
 
+  final ErrorRectifier errors = ErrorRectifier();
+  ErrorStage _stage = ErrorStage.session;
+
   static final RegExp _emailPattern = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
 
-  String? validateEmail(String? value) =>
-      _emailPattern.hasMatch(value?.trim() ?? '')
+  String? validateEmail(String value) =>
+      _emailPattern.hasMatch(value.trim())
           ? null
           : 'Please enter a valid email address';
 
-  String? validatePassword(String? value) {
+  String? validatePassword(String value) {
     final min = mode == AuthMode.signUp ? 8 : 6;
-    return (value?.length ?? 0) < min
+    return value.length < min
         ? 'Password must be at least $min characters'
         : null;
   }
 
   void switchTo(AuthMode next) {
     mode = next;
-    errorMessage = null;
     accountExists = false;
+    errors.clearAll();
     notifyListeners();
   }
 
   /// Already signed in: skip the form.
-  Future<AuthDestination> restoreSession() => _run(() async {
-    if (!await LoginApiService.isLoggedIn()) return AuthDestination.stay;
-    return _route();
-  });
+  Future<AuthDestination> restoreSession() =>
+      _run(ErrorStage.session, () async {
+        if (!await LoginApiService.isLoggedIn()) return AuthDestination.stay;
+        return _route();
+      });
 
   Future<AuthDestination> submit({
+    required String name,
     required String email,
     required String password,
     required String code,
     required String role,
   }) {
     final user = email.trim().toLowerCase();
-    return _run(() async {
-      if (mode == AuthMode.signUp) {
-        final confirmed = await LoginApiService.signUp(user, password);
+    final startMode = mode;
+    final stage = switch (startMode) {
+      AuthMode.signIn => ErrorStage.signIn,
+      AuthMode.signUp => ErrorStage.signUp,
+      AuthMode.verify => ErrorStage.verify,
+    };
+
+    return _run(stage, () async {
+      if (startMode == AuthMode.signUp) {
+        final confirmed = await LoginApiService.signUp(
+            user, password,
+            name: name.trim());
         if (!confirmed) {
           mode = AuthMode.verify;
           return AuthDestination.stay;
         }
-      } else if (mode == AuthMode.verify) {
+      } else if (startMode == AuthMode.verify) {
         await LoginApiService.confirmSignUp(user, code.trim());
       }
+      if (startMode != AuthMode.signIn) _stage = ErrorStage.autoLogin;
       mode = AuthMode.signIn;
       return _login(user, password, role);
     });
   }
 
   Future<AuthDestination> signInWithGoogle({required String role}) =>
-      _run(() async {
+      _run(ErrorStage.google, () async {
         await Storage.clearProfileData();
         final signedIn = await LoginApiService.loginWithGoogle(role: role);
         return signedIn ? _route() : AuthDestination.stay;
       });
 
-  Future<AuthDestination> resendCode(String email) => _run(() async {
-    await LoginApiService.resendCode(email.trim().toLowerCase());
-    return AuthDestination.stay;
-  });
+  Future<AuthDestination> resendCode(String email) =>
+      _run(ErrorStage.resend, () async {
+        await LoginApiService.resendCode(email.trim().toLowerCase());
+        return AuthDestination.stay;
+      });
 
   Future<AuthDestination> _login(
       String email, String password, String role) async {
@@ -112,7 +127,9 @@ class AuthSignupViewModel extends BaseViewModel {
       await LoginApiService.loginWithEmail(
           email: email, password: password, role: role);
     } catch (e) {
-      if (!_matches(e, ['usernotconfirmed', 'not confirmed'])) rethrow;
+      if (!ErrorRectifier.matches(e, ['usernotconfirmed', 'not confirmed'])) {
+        rethrow;
+      }
       await LoginApiService.resendCode(email);
       mode = AuthMode.verify;
       return AuthDestination.stay;
@@ -123,6 +140,7 @@ class AuthSignupViewModel extends BaseViewModel {
   /// The database decides, so an existing user never repeats onboarding.
   /// Network and server errors throw, so they never count as "new user".
   Future<AuthDestination> _route() async {
+    if (_stage != ErrorStage.session) _stage = ErrorStage.profile;
     final profile = await LoginApiService.fetchPatientProfile();
     if (profile == null || !isProfileComplete(profile)) {
       return AuthDestination.onboarding;
@@ -138,54 +156,31 @@ class AuthSignupViewModel extends BaseViewModel {
     'period_duration',
   ].every((key) => '${profile[key] ?? ''}'.trim().isNotEmpty);
 
-  bool _matches(Object e, List<String> needles) {
-    final text = e.toString().toLowerCase();
-    return needles.any(text.contains);
-  }
-
-  String _messageFor(Object e) {
-    // Same message for both, matching the "new user tries sign in" case.
-    if (_matches(e, [
-      'notauthorized',
-      'incorrect username or password',
-      'usernotfound',
-      'user does not exist',
-    ])) {
-      return 'Incorrect email or password.';
-    }
-    if (_matches(e, ['usernameexists', 'already exists'])) {
-      accountExists = true;
-      return 'An account with this email already exists. Please sign in.';
-    }
-    if (_matches(e, ['invalidpassword', 'password did not conform'])) {
-      return 'Use upper and lower case letters, a number and a symbol.';
-    }
-    if (_matches(e, ['codemismatch', 'expiredcode', 'verification code'])) {
-      return 'That code is wrong or has expired.';
-    }
-    if (_matches(e, ['socketexception', 'failed host lookup', 'timeout'])) {
-      return 'No connection. Check your internet and try again.';
-    }
-    return 'Something went wrong. Please try again.';
-  }
-
   Future<AuthDestination> _run(
-      Future<AuthDestination> Function() action) async {
+      ErrorStage stage, Future<AuthDestination> Function() action) async {
     if (isLoading) return AuthDestination.stay;
+    _stage = stage;
     isLoading = true;
-    errorMessage = null;
     accountExists = false;
+    errors.clearAll();
     notifyListeners();
 
     try {
       return await action();
     } catch (e) {
-      debugPrint('[AuthSignupViewModel] $e');
-      errorMessage = _messageFor(e);
+      accountExists =
+          ErrorRectifier.matches(e, ['usernameexists', 'already exists']);
+      errors.show(e, _stage);
       return AuthDestination.stay;
     } finally {
       isLoading = false;
       notifyListeners();
     }
+  }
+
+  @override
+  void dispose() {
+    errors.dispose();
+    super.dispose();
   }
 }

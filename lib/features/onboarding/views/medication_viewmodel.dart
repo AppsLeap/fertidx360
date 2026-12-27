@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:ferti_360/storage/error_rectifier.dart';
 
 /// A simple medication schedule model. Persist this model through your repository
 /// when Supabase integration is added.
@@ -91,7 +92,8 @@ class MedicationViewModel extends ChangeNotifier {
   }
 
   /// The list returned to the previous screen when the user finishes.
-  List<MedicationSchedule> get result => List<MedicationSchedule>.from(_medications);
+  List<MedicationSchedule> get result =>
+      List<MedicationSchedule>.from(_medications);
 }
 
 // ---------------------------------------------------------------------------
@@ -113,6 +115,7 @@ class MedicationEditorViewModel extends ChangeNotifier {
     _reminderTime = m?.reminderTime ?? const TimeOfDay(hour: 8, minute: 0);
     _interval = m?.intervalDays ?? 2;
     _weekdays.addAll(m?.weekdays ?? []);
+    errors.addListener(notifyListeners);
   }
 
   static const List<String> frequencyOptions = [
@@ -131,6 +134,7 @@ class MedicationEditorViewModel extends ChangeNotifier {
   ];
 
   final bool isEditing;
+  final ErrorRectifier errors = ErrorRectifier();
 
   late final TextEditingController nameController;
   late final TextEditingController dosageController;
@@ -167,6 +171,7 @@ class MedicationEditorViewModel extends ChangeNotifier {
   // ----- Mutations -----
 
   void setFrequency(String value) {
+    errors.clear();
     _frequency = value;
 
     if (_frequency == 'Weekly' && _weekdays.length > 1) {
@@ -189,6 +194,7 @@ class MedicationEditorViewModel extends ChangeNotifier {
   }
 
   void toggleWeekday(int weekday, bool selected) {
+    errors.clear();
     if (_frequency == 'Weekly') {
       _weekdays.clear();
     }
@@ -211,6 +217,7 @@ class MedicationEditorViewModel extends ChangeNotifier {
   }
 
   void setEndDate(DateTime date) {
+    errors.clear('duration');
     _endDate = date;
     durationController.text = '${_endDate.difference(_startDate).inDays + 1}';
     notifyListeners();
@@ -239,24 +246,31 @@ class MedicationEditorViewModel extends ChangeNotifier {
 
   String? validateDuration(String? value) {
     final days = int.tryParse(value?.trim() ?? '');
-    return days == null || days < 1 ? 'Enter a duration of at least 1 day' : null;
+    return days == null || days < 1
+        ? 'Enter a duration of at least 1 day'
+        : null;
   }
 
-  /// Validates schedule-level rules (beyond the individual form fields).
+  /// Validates all fields and schedule rules, and records the errors.
   /// Also recalculates the end date from the duration.
-  /// Returns an error message, or null when the schedule is valid.
+  /// Returns the first error message, or null when the schedule is valid.
   String? validateSchedule() {
-    final duration = int.tryParse(durationController.text.trim());
-    if (duration == null || duration < 1) {
-      return 'Enter a valid duration in days.';
+    final fields = {
+      'name': validateName(nameController.text),
+      'dosage': validateDosage(dosageController.text),
+      'duration': validateDuration(durationController.text),
+    };
+    if (!errors.validate(fields)) {
+      return fields.values.firstWhere((message) => message != null);
     }
+
+    final duration = int.parse(durationController.text.trim());
     _endDate = _startDate.add(Duration(days: duration - 1));
-    if (_endDate.isBefore(_startDate)) {
-      return 'Duration must be at least 1 day.';
-    }
-    if ((_frequency == 'Twice a week' || _frequency == 'Specific weekdays') &&
-        _weekdays.isEmpty) {
-      return 'Please select at least one weekday.';
+
+    if (requiresWeekdays && _weekdays.isEmpty) {
+      const message = 'Please select at least one weekday.';
+      errors.showMessage(message);
+      return message;
     }
     return null;
   }
@@ -305,6 +319,7 @@ class MedicationEditorViewModel extends ChangeNotifier {
 
   @override
   void dispose() {
+    errors.dispose();
     nameController.dispose();
     dosageController.dispose();
     durationController.dispose();
@@ -322,7 +337,9 @@ String frequencyLabel(MedicationSchedule m) {
       m.frequencyType == 'Weekly') {
     return '${m.frequencyType}: ${m.weekdays.map(weekdayName).join(', ')}';
   }
-  if (m.frequencyType == 'Custom interval') return 'Every ${m.intervalDays} days';
+  if (m.frequencyType == 'Custom interval') {
+    return 'Every ${m.intervalDays} days';
+  }
   return m.frequencyType;
 }
 

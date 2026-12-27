@@ -225,7 +225,11 @@ class LoginApiService {
   }
 
   /// Returns true if Cognito confirmed the account without a code.
-  static Future<bool> signUp(String email, String password) async {
+  static Future<bool> signUp(
+      String email,
+      String password, {
+        required String name,
+      }) async {
     final response = await ApiClient.cognitoRequest(
       target: 'SignUp',
       body: {
@@ -234,9 +238,11 @@ class LoginApiService {
         'Password': password,
         'UserAttributes': [
           {'Name': 'email', 'Value': email},
+          {'Name': 'name', 'Value': name},
         ],
       },
     );
+
     return response['UserConfirmed'] == true;
   }
 

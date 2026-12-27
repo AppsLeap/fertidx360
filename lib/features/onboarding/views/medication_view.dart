@@ -250,16 +250,19 @@ class _MedicationEditorViewState extends State<MedicationEditorView> {
                   TextFormField(
                     controller: _viewModel.nameController,
                     textCapitalization: TextCapitalization.words,
-                    decoration: _inputDecoration('e.g., Medication name'),
-                    validator: _viewModel.validateName,
+                    onTap: () => _viewModel.errors.clear('name'),
+                    onChanged: (_) => _viewModel.errors.clear('name'),
+                    decoration: _inputDecoration('e.g., Medication name')
+                        .copyWith(errorText: _viewModel.errors.fieldError('name')),
                   ),
 
-                  const SizedBox(height: 16),
-                  _fieldLabel('Dosage'),
+                  // Dosage
                   TextFormField(
                     controller: _viewModel.dosageController,
-                    decoration: _inputDecoration('e.g., 1 tablet, 5 ml'),
-                    validator: _viewModel.validateDosage,
+                    onTap: () => _viewModel.errors.clear('dosage'),
+                    onChanged: (_) => _viewModel.errors.clear('dosage'),
+                    decoration: _inputDecoration('e.g., 1 tablet, 5 ml')
+                        .copyWith(errorText: _viewModel.errors.fieldError('dosage')),
                   ),
 
                   const SizedBox(height: 16),
@@ -327,11 +330,14 @@ class _MedicationEditorViewState extends State<MedicationEditorView> {
                   TextFormField(
                     controller: _viewModel.durationController,
                     keyboardType: TextInputType.number,
-                    decoration: _inputDecoration('Enter duration in days'),
-                    validator: _viewModel.validateDuration,
-                    onChanged: _viewModel.onDurationChanged,
+                    onTap: () => _viewModel.errors.clear('duration'),
+                    onChanged: (value) {
+                      _viewModel.errors.clear('duration');
+                      _viewModel.onDurationChanged(value);
+                    },
+                    decoration: _inputDecoration('Enter duration in days')
+                        .copyWith(errorText: _viewModel.errors.fieldError('duration')),
                   ),
-
                   const SizedBox(height: 16),
                   _fieldLabel('End date'),
                   _dateTile(_viewModel.endDate, () => _pickDate(isStart: false)),
