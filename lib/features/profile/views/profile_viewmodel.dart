@@ -146,12 +146,15 @@ class ProfileData {
 
 class ProfileViewModel extends BaseViewModel {
   ProfileViewModel({ProfileRepository? repository})
-      : _repository = repository ?? const LocalProfileRepository();
+      : _repository = repository ?? const LocalProfileRepository() {
+    Storage.profileVersion.addListener(loadProfile);
+  }
 
   final ProfileRepository _repository;
 
   bool _isLoading = true;
   bool _isLoggingOut = false;
+  bool _disposed = false;
   String _errorMessage = '';
   ProfileData? _profile;
 
@@ -161,11 +164,16 @@ class ProfileViewModel extends BaseViewModel {
   bool get hasError => _errorMessage.isNotEmpty;
   ProfileData? get profile => _profile;
 
+  void _notify() {
+    if (!_disposed) notifyListeners();
+  }
+
   /// Loads the profile exclusively from local secure storage.
   Future<void> loadProfile() async {
-    _isLoading = true;
+    // Show the spinner on the first load only, not on later refreshes.
+    _isLoading = _profile == null;
     _errorMessage = '';
-    notifyListeners();
+    _notify();
 
     try {
       final cached = await _repository.loadProfile();
@@ -180,7 +188,7 @@ class ProfileViewModel extends BaseViewModel {
       _errorMessage = 'Unable to load profile from local storage: $e';
     } finally {
       _isLoading = false;
-      notifyListeners();
+      _notify();
     }
   }
 
@@ -189,7 +197,7 @@ class ProfileViewModel extends BaseViewModel {
   Future<String?> logout() async {
     if (_isLoggingOut) return null;
     _isLoggingOut = true;
-    notifyListeners();
+    _notify();
 
     try {
       await _repository.clearSession();
@@ -200,7 +208,14 @@ class ProfileViewModel extends BaseViewModel {
       return 'Error logging out: $e';
     } finally {
       _isLoggingOut = false;
-      notifyListeners();
+      _notify();
     }
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    Storage.profileVersion.removeListener(loadProfile);
+    super.dispose();
   }
 }

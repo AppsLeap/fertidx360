@@ -114,7 +114,9 @@ class Medication {
 
 class CalendarViewModel extends ChangeNotifier {
   CalendarViewModel({OnboardingApiService? api})
-      : _api = api ?? OnboardingApiService();
+      : _api = api ?? OnboardingApiService() {
+    Storage.profileVersion.addListener(_onProfileChanged);
+  }
 
   final OnboardingApiService _api;
 
@@ -178,6 +180,21 @@ class CalendarViewModel extends ChangeNotifier {
     }
 
     isLoading = false;
+    _notify();
+  }
+
+  /// Re-reads the profile after any screen changes it.
+  Future<void> _onProfileChanged() async {
+    if (isLoading) return;
+    final stored = await Storage.getProfileData();
+    if (stored == null || _disposed) return;
+    _applyProfile(stored);
+    errorMessage =
+    _periodStarts.isEmpty || cycleLength <= 0 || periodDuration <= 0
+        ? 'Add your last period date, cycle length and period '
+        'duration to see your calendar.'
+        : null;
+    if (logsError == null) _syncReminders();
     _notify();
   }
 
@@ -360,16 +377,33 @@ class CalendarViewModel extends ChangeNotifier {
     var logChanged = actualPeriod != null;
 
     if (list != null) {
-      final before =
-      medicationSchedules.map((m) => jsonEncode(m.toJson())).toSet();
-      final added =
-      list.where((m) => !before.contains(jsonEncode(m))).toList();
-      if (added.isNotEmpty) {
-        final names = added.map((m) => m['name']).toSet();
+      // The list holds only this day's medications, so merge the changes into
+      // the full list instead of replacing it.
+      String key(dynamic name) => name.toString().trim().toLowerCase();
+      final shown = medicationSchedulesFor(day);
+      final before = shown.map((m) => jsonEncode(m.toJson())).toSet();
+      final kept = list.map((m) => key(m['name'])).toSet();
+      final changed = <String>{
+        for (final m in list)
+          if (!before.contains(jsonEncode(m))) key(m['name']),
+        for (final m in shown)
+          if (!kept.contains(key(m.name))) key(m.name),
+      };
+      final updates = list.where((m) => changed.contains(key(m['name'])));
+
+      patient['medications'] = [
+        for (final m in medicationSchedules)
+          if (!changed.contains(key(m.name))) m.toJson(),
+        ...updates,
+      ];
+
+      final logged = old?['medications_taken'] as List? ?? const [];
+      if (updates.isNotEmpty ||
+          logged.any((m) => changed.contains(key(m['name'])))) {
         entry['medications_taken'] = [
-          for (final m in old?['medications_taken'] as List? ?? const [])
-            if (!names.contains(m['name'])) m,
-          ...added,
+          for (final m in logged)
+            if (!changed.contains(key(m['name']))) m,
+          ...updates,
         ];
         logChanged = true;
       }
@@ -422,6 +456,21 @@ class CalendarViewModel extends ChangeNotifier {
           .whereType<Map>()
           .map((m) => Medication.fromJson(Map<String, dynamic>.from(m)))
           .toList();
+
+  /// Medications to show for [day]: those logged on it, plus those whose
+  /// start to end period covers it.
+  List<Medication> medicationsShownOn(DateTime day) {
+    final logged = takenOn(day);
+    final names = logged.map((m) => m.name.trim().toLowerCase()).toSet();
+    return [
+      ...logged,
+      ...medicationsFor(day)
+          .where((m) => !names.contains(m.name.trim().toLowerCase())),
+    ];
+  }
+
+  List<MedicationSchedule> medicationSchedulesFor(DateTime day) =>
+      medicationsShownOn(day).map((m) => m.toSchedule()).toList();
 
   /// Latest known period start on or before [day].
   DateTime? _anchorFor(DateTime day) {
@@ -527,6 +576,7 @@ class CalendarViewModel extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    Storage.profileVersion.removeListener(_onProfileChanged);
     super.dispose();
   }
 }

@@ -40,7 +40,7 @@ class _CalendarContentState extends State<CalendarContent> {
         selectedDate: day,
         initialLog: _vm.logFor(day),
         savedActualPeriodDate: _vm.actualPeriodFor(day),
-        initialMedications: _vm.medicationSchedules,
+        initialMedications: _vm.medicationSchedulesFor(day),
         initialCategorizedSymptoms: _vm.usualSymptoms,
         onSave: _vm.saveLog,
         onUpdatePatient: _vm.updatePatient,
@@ -268,7 +268,7 @@ class _CalendarContentState extends State<CalendarContent> {
   Widget _dayDetails() {
     final day = _vm.selectedDay;
     final index = _vm.cycleDayIndex(day);
-    final medications = _vm.medicationsFor(day);
+    final medications = _vm.medicationsShownOn(day);
     final symptoms = _vm.usualSymptomsFor(day);
     final log = _vm.logFor(day);
     final phase = switch (_vm.phaseFor(day)) {

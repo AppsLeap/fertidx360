@@ -7,12 +7,14 @@ class Storage {
 
   static const String _idTokenKey = 'cognito_id_token';
 
-  static const FlutterSecureStorage _secureStorage =
-  FlutterSecureStorage();
+  static const FlutterSecureStorage _secureStorage = FlutterSecureStorage();
 
   static const String _profileKey = 'patient_profile_data';
   static const String _roleKey = 'patient_role';
   static const String _emailKey = 'patient_email';
+
+  /// Changes whenever the stored profile is saved.
+  static final ValueNotifier<int> profileVersion = ValueNotifier<int>(0);
 
   static Future<void> saveIdToken(String idToken) async {
     if (idToken.trim().isEmpty) {
@@ -36,18 +38,25 @@ class Storage {
     debugPrint('[Storage] ID token cleared.');
   }
 
+  /// Moves the fields inside "data" to the top level.
+  static Map<String, dynamic> _flatten(Map<String, dynamic> profile) {
+    final data = profile['data'];
+    if (data is! Map) return profile;
+    return {...profile, ...Map<String, dynamic>.from(data)}..remove('data');
+  }
+
   static Future<void> saveProfileData(
       Map<String, dynamic> profileData,
       ) async {
     await _secureStorage.write(
       key: _profileKey,
-      value: jsonEncode(profileData),
+      value: jsonEncode(_flatten(profileData)),
     );
+    profileVersion.value++;
   }
 
   static Future<Map<String, dynamic>?> getProfileData() async {
-    final String? storedData =
-    await _secureStorage.read(key: _profileKey);
+    final String? storedData = await _secureStorage.read(key: _profileKey);
 
     if (storedData == null || storedData.isEmpty) {
       return null;
@@ -56,7 +65,7 @@ class Storage {
     final dynamic decoded = jsonDecode(storedData);
 
     if (decoded is Map<String, dynamic>) {
-      return decoded;
+      return _flatten(decoded);
     }
 
     return null;
@@ -66,7 +75,7 @@ class Storage {
       Map<String, dynamic> updatedData,
       ) async {
     final existing = await getProfileData() ?? {};
-    existing.addAll(updatedData);
+    existing.addAll(_flatten(updatedData));
     await saveProfileData(existing);
   }
 
