@@ -1,8 +1,15 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart' show TimeOfDay;
 
 // Adjust these paths to match your project.
+import 'medication_reminder_service.dart';
+import 'package:ferti_360/storage/api_client.dart';
 import 'package:ferti_360/storage/storage.dart';
 import 'package:ferti_360/features/onboarding/views/onboarding_api_service.dart';
+import 'package:ferti_360/features/onboarding/views/medication_viewmodel.dart';
 
 enum CyclePhase { none, period, predictedPeriod, fertile, ovulation }
 
@@ -67,7 +74,41 @@ class Medication {
     if (weekdays.isNotEmpty) return weekdays.contains(day.weekday);
     final interval = intervalDays ?? 0;
     if (interval > 0) return daysBetween(from, day) % interval == 0;
-    return frequency.toLowerCase().contains('daily');
+    return frequency.toLowerCase().contains('daily') ||
+        frequency == 'Every day';
+  }
+
+  /// The editable model used by the medication screens. Missing or unknown
+  /// values get defaults, so no medication is dropped from the list.
+  MedicationSchedule toSchedule() {
+    final time = reminderTime.split(':');
+    final from = start ?? dateOnly(DateTime.now());
+
+    // The editor's dropdown only accepts its own frequency options.
+    var type = frequency;
+    if (!MedicationEditorViewModel.frequencyOptions.contains(type)) {
+      if (weekdays.isNotEmpty) {
+        type = 'Specific weekdays';
+      } else if ((intervalDays ?? 1) > 1) {
+        type = 'Custom interval';
+      } else {
+        type = 'Every day';
+      }
+    }
+
+    return MedicationSchedule(
+      name: name,
+      dosage: dosage,
+      frequencyType: type,
+      startDate: from,
+      endDate: end ?? DateTime(from.year, from.month, from.day + 30),
+      reminderTime: TimeOfDay(
+        hour: int.tryParse(time.first) ?? 8,
+        minute: time.length > 1 ? int.tryParse(time[1]) ?? 0 : 0,
+      ),
+      intervalDays: intervalDays,
+      weekdays: weekdays.toList()..sort(),
+    );
   }
 }
 
@@ -79,6 +120,7 @@ class CalendarViewModel extends ChangeNotifier {
 
   bool isLoading = true;
   String? errorMessage;
+  String? logsError;
 
   int cycleLength = 0;
   int periodDuration = 0;
@@ -92,17 +134,25 @@ class CalendarViewModel extends ChangeNotifier {
   /// The period date given at onboarding.
   DateTime? _baselineStart;
 
-  /// Saved daily logs, keyed by yyyy-MM-dd.
-  Map<String, Map<String, dynamic>> _logs = {};
+  /// `first_day_of_period` as stored in the profile.
+  DateTime? _profileLastPeriod;
+
+  /// Daily logs from the server, keyed by yyyy-MM-dd.
+  final Map<String, Map<String, dynamic>> _logs = {};
 
   /// Every known period start, oldest first.
   List<DateTime> _periodStarts = [];
 
   bool _disposed = false;
 
+  /// Medications in the form the daily log and medication screens edit.
+  List<MedicationSchedule> get medicationSchedules =>
+      medications.map((m) => m.toSchedule()).toList();
+
   Future<void> load() async {
     isLoading = true;
     errorMessage = null;
+    logsError = null;
     _notify();
 
     try {
@@ -112,11 +162,12 @@ class CalendarViewModel extends ChangeNotifier {
       } else {
         // Works with the full API response or only its "data" object.
         final nested = stored['data'];
-        final complete = _applyProfile({
+        _applyProfile({
           if (nested is Map) ...Map<String, dynamic>.from(nested),
           ...stored,
         });
-        if (!complete) {
+        await _loadLogs();
+        if (_periodStarts.isEmpty || cycleLength <= 0 || periodDuration <= 0) {
           errorMessage = 'Add your last period date, cycle length and period '
               'duration to see your calendar.';
         }
@@ -130,12 +181,11 @@ class CalendarViewModel extends ChangeNotifier {
     _notify();
   }
 
-  /// Returns false if a value needed for the calendar is missing.
-  bool _applyProfile(Map<String, dynamic> p) {
+  void _applyProfile(Map<String, dynamic> p) {
     _baselineStart = parseDate(
         p['onboarding_period_start'] ?? p['first_day_of_period']);
+    _profileLastPeriod = parseDate(p['first_day_of_period']);
 
-    // The user's average cycle length, as stored in their profile.
     cycleLength = (p['cycle_length'] as num?)?.toInt() ?? 0;
     periodDuration = (p['period_duration'] as num?)?.toInt() ?? 0;
 
@@ -150,17 +200,97 @@ class CalendarViewModel extends ChangeNotifier {
         (value as List? ?? const []).map((s) => s.toString()).toList()))
         : {};
 
-    final logs = p['daily_logs'];
-    _logs = {
-      if (logs is Map)
-        for (final e in logs.entries)
-          if (e.value is Map)
-            e.key.toString(): Map<String, dynamic>.from(e.value as Map),
-    };
-
     _periodStarts = _startsFrom(_logs);
+  }
 
-    return _periodStarts.isNotEmpty && cycleLength > 0 && periodDuration > 0;
+  Future<String> _token() async {
+    final token = await Storage.getIdToken();
+    if (token == null || token.isEmpty) {
+      throw const OnboardingException('Please login again.');
+    }
+    return token;
+  }
+
+  /// Loads every log the calendar can show: the last 12 months.
+  Future<void> _loadLogs() async {
+    try {
+      final response = await ApiClient.getDailyLogs(
+        idToken: await _token(),
+        from: dateKey(firstDay),
+        to: dateKey(today),
+      );
+      _logs.clear();
+      for (final row in response['data']['logs'] as List) {
+        final date = parseDate(row['log_date']);
+        if (date != null) {
+          _logs[dateKey(date)] = _fromApi(Map<String, dynamic>.from(row));
+        }
+      }
+      _periodStarts = _startsFrom(_logs);
+      // Only after a successful load, so failures keep the old reminders.
+      _syncReminders();
+    } catch (e) {
+      debugPrint('[CalendarViewModel] Failed to load daily logs: $e');
+      logsError = 'Could not load your saved logs.';
+    }
+    _periodStarts = _startsFrom(_logs);
+  }
+
+  /// Reschedules the phone notifications from the latest data.
+  void _syncReminders() {
+    DateTime? due;
+    if (_periodStarts.isNotEmpty && cycleLength > 0) {
+      final s = _periodStarts.last;
+      due = DateTime(s.year, s.month, s.day + cycleLength);
+    }
+    unawaited(MedicationReminderService.instance
+        .sync(_logs, profileMedications: medications, periodDue: due));
+  }
+
+  /// Server field names to the ones the daily log modal uses.
+  Map<String, dynamic> _fromApi(Map<String, dynamic> row) {
+    String? text(dynamic v) => v == null || v == '' ? null : v.toString();
+    return {
+      'period_flow': text(row['period_flow']),
+      'actual_period': text(row['actual_period']),
+      'ovulation_test': row['ovulation_test'] == 'Positive',
+      'ovulation_result': row['ovulation_test'],
+      'mood': text(row['mood']),
+      'sleep': row['sleep_hours']?.toString() ?? '',
+      'weight': row['weight']?.toString() ?? '',
+      'other_symptoms': row['notes']?.toString() ?? '',
+      'symptoms': row['symptoms'] ?? [],
+      'medications_taken': row['medications_taken'] ?? [],
+      'is_locked': row['is_locked'] == true,
+    };
+  }
+
+  Map<String, dynamic> _toApi(DateTime date, Map<String, dynamic> e) => {
+    'log_date': dateKey(date),
+    'period_flow': e['period_flow'] ?? '',
+    'actual_period': e['actual_period'],
+    'ovulation_test':
+    e['ovulation_test'] == true ? 'Positive' : 'Negative',
+    'mood': e['mood'] ?? '',
+    'sleep_hours': double.tryParse('${e['sleep']}'),
+    'weight': double.tryParse('${e['weight']}'),
+    'symptoms': e['symptoms'] ?? [],
+    'medications_taken': e['medications_taken'] ?? [],
+    'notes': e['other_symptoms'] ?? '',
+    'is_locked': e['is_locked'] == true,
+  };
+
+  Future<void> _postLog(DateTime date, Map<String, dynamic> entry) async {
+    final response = await ApiClient.saveDailyLog(
+      idToken: await _token(),
+      log: _toApi(date, entry),
+    );
+    final data = response['data'];
+    _logs[dateKey(date)] =
+    data is Map ? _fromApi(Map<String, dynamic>.from(data)) : entry;
+    _periodStarts = _startsFrom(_logs);
+    _syncReminders();
+    _notify();
   }
 
   /// Works out period starts from the onboarding date and logged flow.
@@ -169,9 +299,12 @@ class CalendarViewModel extends ChangeNotifier {
     final bleeding = <DateTime>[
       if (_baselineStart != null) _baselineStart!,
       for (final e in logs.entries)
-        if (e.value['period_flow'] != null &&
-            parseDate(e.key) != null)
+        if (e.value['period_flow'] != null && parseDate(e.key) != null)
           parseDate(e.key)!,
+      // An actual period date entered by the user also counts.
+      for (final log in logs.values)
+        if (parseDate(log['actual_period']) != null)
+          parseDate(log['actual_period'])!,
     ]..sort();
 
     final starts = <DateTime>[];
@@ -192,34 +325,103 @@ class CalendarViewModel extends ChangeNotifier {
     return starts;
   }
 
-  /// Sends one day's log to the server, then refreshes the calendar.
-  /// Throws if the update fails, leaving the calendar unchanged.
+  /// Saves one day's log. Throws if saving fails.
   Future<void> saveLog(Map<String, dynamic> result) async {
     final date = dateOnly(result['date'] as DateTime);
-    final entry = Map<String, dynamic>.from(result)..remove('date');
-    final isEmpty = entry.values.every((v) =>
-    v == null || v == false || v == '' || (v is List && v.isEmpty));
+    final entry = <String, dynamic>{...?_logs[dateKey(date)], ...result}
+      ..remove('date');
+    await _postLog(date, entry);
+    await _syncPeriodDate();
+  }
 
-    final logs = Map<String, Map<String, dynamic>>.from(_logs);
-    if (isEmpty) {
-      logs.remove(dateKey(date));
-    } else {
-      logs[dateKey(date)] = entry;
+  // Keep the profile's latest period date in step with the logs.
+  Future<void> _syncPeriodDate() async {
+    if (_periodStarts.isNotEmpty && _periodStarts.last != _profileLastPeriod) {
+      await updatePatient({
+        if (_baselineStart != null)
+          'onboarding_period_start': dateKey(_baselineStart!),
+        'first_day_of_period': dateKey(_periodStarts.last),
+      });
     }
-    final starts = _startsFrom(logs);
+  }
 
-    final profile = await _api.updatePatientProfile({
-      'daily_logs': logs,
-      if (_baselineStart != null)
-        'onboarding_period_start': dateKey(_baselineStart!),
-      if (starts.isNotEmpty) 'first_day_of_period': dateKey(starts.last),
-    });
+  /// Saves changes the modal reports as patient changes. The actual period
+  /// date goes into that day's log, and so do new or edited medications.
+  Future<void> updateFromDailyLog(
+      DateTime day, Map<String, dynamic> changes) async {
+    final patient = Map<String, dynamic>.from(changes);
+    final actualPeriod = patient.remove('actual_period_date');
+    final list = patient['medications'] as List?;
+    final old = _logs[dateKey(day)];
+    final entry = <String, dynamic>{
+      ...?old,
+      if (actualPeriod != null) 'actual_period': actualPeriod,
+    };
+    var logChanged = actualPeriod != null;
 
+    if (list != null) {
+      final before =
+      medicationSchedules.map((m) => jsonEncode(m.toJson())).toSet();
+      final added =
+      list.where((m) => !before.contains(jsonEncode(m))).toList();
+      if (added.isNotEmpty) {
+        final names = added.map((m) => m['name']).toSet();
+        entry['medications_taken'] = [
+          for (final m in old?['medications_taken'] as List? ?? const [])
+            if (!names.contains(m['name'])) m,
+          ...added,
+        ];
+        logChanged = true;
+      }
+    }
+
+    // The log is saved before the patient update, so that a retry still sees
+    // the medications as new.
+    if (logChanged) await _postLog(dateOnly(day), entry);
+    if (patient.isNotEmpty) await updatePatient(patient);
+    if (actualPeriod != null) await _syncPeriodDate();
+  }
+
+  /// Calls the update patient API, then refreshes the calendar.
+  Future<void> updatePatient(Map<String, dynamic> changes) async {
+    final profile = await _api.updatePatientProfile(changes);
     _applyProfile(profile);
+    _syncReminders();
     _notify();
   }
 
   Map<String, dynamic>? logFor(DateTime day) => _logs[dateKey(day)];
+
+  /// The actual period date to show for [day]: the one saved on that day,
+  /// otherwise the latest one entered for the same cycle.
+  DateTime? actualPeriodFor(DateTime day) {
+    final date = dateOnly(day);
+    final own = parseDate(logFor(date)?['actual_period']);
+    if (own != null) return own;
+
+    final anchor = _anchorFor(date);
+    if (anchor == null) return null;
+
+    DateTime? latest;
+    for (final log in _logs.values) {
+      final actual = parseDate(log['actual_period']);
+      if (actual == null ||
+          actual.isBefore(anchor) ||
+          actual.isAfter(date) ||
+          daysBetween(actual, date) >= cycleLength) {
+        continue;
+      }
+      if (latest == null || actual.isAfter(latest)) latest = actual;
+    }
+    return latest;
+  }
+
+  /// Medications recorded in that day's log only.
+  List<Medication> takenOn(DateTime day) =>
+      (logFor(day)?['medications_taken'] as List? ?? const [])
+          .whereType<Map>()
+          .map((m) => Medication.fromJson(Map<String, dynamic>.from(m)))
+          .toList();
 
   /// Latest known period start on or before [day].
   DateTime? _anchorFor(DateTime day) {
@@ -234,7 +436,7 @@ class CalendarViewModel extends ChangeNotifier {
   /// 0-based day within the cycle, or null before the first known period.
   int? cycleDayIndex(DateTime day) {
     final anchor = _anchorFor(dateOnly(day));
-    if (anchor == null) return null;
+    if (anchor == null || cycleLength <= 0) return null;
     return daysBetween(anchor, dateOnly(day)) % cycleLength;
   }
 
@@ -263,20 +465,13 @@ class CalendarViewModel extends ChangeNotifier {
 
   DateTime? get nextPeriod {
     final anchor = _anchorFor(today);
-    if (anchor == null) return null;
+    if (anchor == null || cycleLength <= 0) return null;
     final cycles = daysBetween(anchor, today) ~/ cycleLength + 1;
     return DateTime(
         anchor.year, anchor.month, anchor.day + cycles * cycleLength);
   }
 
-  /// One cycle before the earliest period or log.
-  DateTime get firstDay {
-    var first = today;
-    for (final d in [..._periodStarts, ..._logs.keys.map(parseDate)]) {
-      if (d != null && d.isBefore(first)) first = d;
-    }
-    return DateTime(first.year, first.month, first.day - cycleLength);
-  }
+  DateTime get firstDay => DateTime(today.year - 1, today.month, 1);
 
   /// End of the month holding the last medication or the following cycle.
   DateTime get lastDay {
@@ -308,6 +503,7 @@ class CalendarViewModel extends ChangeNotifier {
     return usualSymptoms[group] ?? const [];
   }
 
+  /// Medications scheduled for [day], used to mark the medication period.
   List<Medication> medicationsFor(DateTime day) =>
       medications.where((m) => m.isDueOn(dateOnly(day))).toList();
 

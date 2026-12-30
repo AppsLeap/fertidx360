@@ -127,6 +127,9 @@ class OnboardingApiService implements OnboardingRepository {
       'authProvider': session.identity.authProvider,
       for (final field in _profileFields)
         if (profile[field] != null) field: profile[field],
+      // Sent even when null, so that the server can clear it.
+      if (profile.containsKey('actual_period_date'))
+        'actual_period_date': profile['actual_period_date'],
     };
 
     _logBody('Update patient request', payload);

@@ -39,7 +39,11 @@ class _CalendarContentState extends State<CalendarContent> {
       builder: (_) => DailyLogModalView(
         selectedDate: day,
         initialLog: _vm.logFor(day),
+        savedActualPeriodDate: _vm.actualPeriodFor(day),
+        initialMedications: _vm.medicationSchedules,
+        initialCategorizedSymptoms: _vm.usualSymptoms,
         onSave: _vm.saveLog,
+        onUpdatePatient: _vm.updatePatient,
       ),
     );
   }

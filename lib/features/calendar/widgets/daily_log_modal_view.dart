@@ -1,5 +1,12 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:ferti_360/core/constants/app_colors.dart';
+
+// Adjust these three paths to where the files live in your project.
+import 'package:ferti_360/features/onboarding/views/medication_view.dart';
+import 'package:ferti_360/features/onboarding/views/medication_viewmodel.dart';
+import 'package:ferti_360/features/onboarding/views/onboarding_menstrual_cycle_viewmodel.dart';
 
 class DailyLogModalView extends StatefulWidget {
   final DateTime selectedDate;
@@ -7,14 +14,37 @@ class DailyLogModalView extends StatefulWidget {
   /// What was saved for this date earlier, if anything.
   final Map<String, dynamic>? initialLog;
 
-  /// Saves the log. Should throw if saving fails.
+  /// The patient's current medications. These belong to the patient, not to
+  /// one date.
+  final List<MedicationSchedule> initialMedications;
+
+  /// The patient's current `categorized_symptoms`, keyed by
+  /// [SymptomCategory.key]. These also belong to the patient.
+  final Map<String, dynamic> initialCategorizedSymptoms;
+
+  /// `actual_period_date` from the saved patient details, if any.
+  final DateTime? savedActualPeriodDate;
+
+  /// Shown when there is no saved actual date. It is never saved by itself.
+  final DateTime? predictedPeriodDate;
+
+  /// Saves the daily log. Should throw if saving fails.
   final Future<void> Function(Map<String, dynamic> log) onSave;
+
+  /// Calls the update patient API with only the fields that changed.
+  /// Should throw if saving fails.
+  final Future<void> Function(Map<String, dynamic> changes) onUpdatePatient;
 
   const DailyLogModalView({
     super.key,
     required this.selectedDate,
     required this.onSave,
+    required this.onUpdatePatient,
     this.initialLog,
+    this.savedActualPeriodDate,
+    this.predictedPeriodDate,
+    this.initialMedications = const [],
+    this.initialCategorizedSymptoms = const {},
   });
 
   @override
@@ -29,6 +59,16 @@ class _DailyLogModalViewState extends State<DailyLogModalView> {
   bool _saving = false;
   String? _saveError;
 
+  List<MedicationSchedule> _medications = [];
+  DateTime? _actualPeriodDate;
+  DateTime? _savedPeriodDate;
+  final Map<String, Set<String>> _phaseSymptoms = {};
+
+  // Snapshots of what is already saved, used to detect real changes.
+  late String _savedLog;
+  late String _savedMedications;
+  late String _savedPhaseSymptoms;
+
   final TextEditingController _sleepController = TextEditingController();
   final TextEditingController _weightController = TextEditingController();
   final TextEditingController _otherSymptomsController =
@@ -38,25 +78,144 @@ class _DailyLogModalViewState extends State<DailyLogModalView> {
   @override
   void initState() {
     super.initState();
+
     final log = widget.initialLog;
-    if (log == null) return;
-    _selectedPeriodFlow = log['period_flow']?.toString();
-    _positiveOvulationTest = log['ovulation_test'] == true;
-    _selectedSymptoms.addAll(
-        (log['symptoms'] as List? ?? const []).map((s) => s.toString()));
-    _selectedMood = log['mood']?.toString();
-    _sleepController.text = log['sleep']?.toString() ?? '';
-    _weightController.text = log['weight']?.toString() ?? '';
-    _otherSymptomsController.text = log['other_symptoms']?.toString() ?? '';
+    if (log != null) {
+      _selectedPeriodFlow = log['period_flow']?.toString();
+      _positiveOvulationTest = log['ovulation_test'] == true;
+      _selectedSymptoms.addAll(
+          (log['symptoms'] as List? ?? const []).map((s) => s.toString()));
+      _selectedMood = log['mood']?.toString();
+      _sleepController.text = log['sleep']?.toString() ?? '';
+      _weightController.text = log['weight']?.toString() ?? '';
+      _otherSymptomsController.text = log['other_symptoms']?.toString() ?? '';
+    }
+
+    _medications = widget.initialMedications.map((m) => m.copy()).toList();
+    for (final category in OnboardingMenstrualCycleViewModel.categories) {
+      final saved =
+          widget.initialCategorizedSymptoms[category.key] as List? ?? const [];
+      _phaseSymptoms[category.key] = saved.map((s) => s.toString()).toSet();
+    }
+
+    _actualPeriodDate = widget.savedActualPeriodDate;
+    _savedPeriodDate = widget.savedActualPeriodDate;
+
+    _savedLog = _logSnapshot(_buildLog());
+    _savedMedications = jsonEncode(_medicationsJson());
+    _savedPhaseSymptoms = jsonEncode(_phaseSymptomsJson());
+
+    // Typing must also re-check whether Save should be enabled.
+    _sleepController.addListener(_refresh);
+    _weightController.addListener(_refresh);
+    _otherSymptomsController.addListener(_refresh);
   }
 
-  String _formatDate(DateTime date) {
-    const months = [
-      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
-    ];
-    return '${months[date.month - 1]} ${date.day}, ${date.year}';
+  void _refresh() => setState(() {});
+
+  // Lists are sorted so that un-ticking and re-ticking a chip is not a change.
+  Map<String, dynamic> _buildLog() => {
+    'period_flow': _selectedPeriodFlow,
+    'ovulation_test': _positiveOvulationTest,
+    'symptoms': _selectedSymptoms.toList()..sort(),
+    'other_symptoms': _otherSymptomsController.text.trim(),
+    'mood': _selectedMood,
+    'sleep': _sleepController.text.trim(),
+    'weight': _weightController.text.trim(),
+  };
+
+  // Compares numbers by value, so "65", "65." and "65.0" are the same.
+  String _logSnapshot(Map<String, dynamic> log) {
+    String number(dynamic value) =>
+        double.tryParse('$value')?.toString() ?? '$value';
+    return jsonEncode({
+      ...log,
+      'sleep': number(log['sleep']),
+      'weight': number(log['weight']),
+    });
   }
+
+  List<Map<String, dynamic>> _medicationsJson() =>
+      _medications.map((m) => m.toJson()).toList();
+
+  Map<String, List<String>> _phaseSymptomsJson() => {
+    for (final entry in _phaseSymptoms.entries)
+      entry.key: entry.value.toList()..sort(),
+  };
+
+  bool get _logChanged => _logSnapshot(_buildLog()) != _savedLog;
+  bool get _periodDateChanged => _actualPeriodDate != _savedPeriodDate;
+  bool get _medicationsChanged =>
+      jsonEncode(_medicationsJson()) != _savedMedications;
+  bool get _phaseSymptomsChanged =>
+      jsonEncode(_phaseSymptomsJson()) != _savedPhaseSymptoms;
+  bool get _hasChanges =>
+      _logChanged ||
+          _periodDateChanged ||
+          _medicationsChanged ||
+          _phaseSymptomsChanged;
+
+  Future<void> _openMedications() async {
+    FocusScope.of(context).unfocus();
+    final result = await Navigator.push<List<MedicationSchedule>>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => MedicationView(initialMedications: _medications),
+      ),
+    );
+    // Null means the user went back without tapping Save Medication Details.
+    if (result == null || !mounted) return;
+    setState(() => _medications = result);
+  }
+
+  Future<void> _pickActualPeriodDate() async {
+    FocusScope.of(context).unfocus();
+    final first = DateTime(2000);
+    final today = DateUtils.dateOnly(DateTime.now());
+    var initial = _actualPeriodDate ?? widget.predictedPeriodDate ?? today;
+    // An actual date cannot be in the future.
+    if (initial.isAfter(today)) initial = today;
+    if (initial.isBefore(first)) initial = first;
+
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: initial,
+      firstDate: first,
+      lastDate: today,
+    );
+    if (picked == null || !mounted) return;
+    setState(() => _actualPeriodDate = picked);
+  }
+
+  Widget _buildPeriodDateField() {
+    final shown = _actualPeriodDate ?? widget.predictedPeriodDate;
+    return TextFormField(
+      // A new key makes the field show the newly picked date.
+      key: ValueKey(shown),
+      initialValue: shown == null ? '' : _formatDate(shown),
+      readOnly: true,
+      enabled: !_saving,
+      onTap: _pickActualPeriodDate,
+      decoration: _fieldDecoration(hint: 'Select date').copyWith(
+        helperText: _actualPeriodDate == null && shown != null
+            ? 'Predicted date. Tap to enter the actual date.'
+            : null,
+        suffixIcon: _periodDateChanged
+            ? IconButton(
+          tooltip: 'Undo date change',
+          icon: const Icon(Icons.undo),
+          onPressed: _saving
+              ? null
+              : () => setState(
+                  () => _actualPeriodDate = _savedPeriodDate),
+        )
+            : const Icon(Icons.calendar_today_outlined),
+      ),
+    );
+  }
+
+  String _formatDate(DateTime date) =>
+      '${monthName(date.month)} ${date.day}, ${date.year}';
 
   Widget _buildSectionTitle(String title) {
     return Padding(
@@ -102,12 +261,15 @@ class _DailyLogModalViewState extends State<DailyLogModalView> {
                 const Icon(Icons.check, size: 16, color: Colors.white),
                 const SizedBox(width: 4),
               ],
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
-                  color: isSelected ? Colors.white : AppColors.textGrey,
+              Flexible(
+                child: Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight:
+                    isSelected ? FontWeight.w700 : FontWeight.w500,
+                    color: isSelected ? Colors.white : AppColors.textGrey,
+                  ),
                 ),
               ),
             ],
@@ -130,9 +292,74 @@ class _DailyLogModalViewState extends State<DailyLogModalView> {
           _buildChipButton(
             label: option,
             isSelected: isSelected(option),
-            onTap: () => setState(() => toggle(option)),
+            onTap: () {
+              if (_saving) return;
+              setState(() => toggle(option));
+            },
           ),
       ],
+    );
+  }
+
+  Widget _buildPhaseSection(SymptomCategory category) {
+    final selected = _phaseSymptoms[category.key]!;
+    // The onboarding titles are numbered ("1. ..."); drop the number here.
+    final title = category.title.replaceFirst(RegExp(r'^\d+\.\s*'), '');
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Material(
+        color: const Color(0xFFF7F7F7),
+        borderRadius: BorderRadius.circular(12),
+        clipBehavior: Clip.antiAlias,
+        child: ExpansionTile(
+          shape: const Border(),
+          collapsedShape: const Border(),
+          iconColor: AppColors.primaryTeal,
+          title: Text(
+            title,
+            style: const TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w600,
+              color: AppColors.textDark,
+            ),
+          ),
+          subtitle: selected.isEmpty
+              ? null
+              : Text('${selected.length} selected',
+              style: const TextStyle(color: AppColors.textGrey)),
+          childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          expandedCrossAxisAlignment: CrossAxisAlignment.start,
+          expandedAlignment: Alignment.centerLeft,
+          children: [
+            _buildChips(category.symptoms, selected.contains, (v) {
+              if (!selected.remove(v)) selected.add(v);
+            }),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMedicationTile() {
+    return Material(
+      color: const Color(0xFFF7F7F7),
+      borderRadius: BorderRadius.circular(12),
+      clipBehavior: Clip.antiAlias,
+      child: ListTile(
+        leading: const Icon(Icons.medication_outlined,
+            color: AppColors.primaryTeal),
+        title: const Text('Medication details'),
+        subtitle: Text(
+          _medications.isEmpty
+              ? 'Add a medication'
+              : _medications.map((m) => '${m.name} (${m.dosage})').join(', '),
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+        ),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: _saving ? null : _openMedications,
+      ),
     );
   }
 
@@ -164,6 +391,7 @@ class _DailyLogModalViewState extends State<DailyLogModalView> {
             width: 100,
             child: TextField(
               controller: controller,
+              enabled: !_saving,
               keyboardType:
               const TextInputType.numberWithOptions(decimal: true),
               textAlign: TextAlign.center,
@@ -176,26 +404,54 @@ class _DailyLogModalViewState extends State<DailyLogModalView> {
   }
 
   Future<void> _handleSave() async {
+    // Capture everything before the first await.
+    final log = _buildLog();
+    final medications = _medicationsJson();
+    final phaseSymptoms = _phaseSymptomsJson();
+    final logChanged = _logChanged;
+    final periodDate = _actualPeriodDate;
+    final periodDateChanged = _periodDateChanged;
+    final medicationsChanged = _medicationsChanged;
+    final phaseSymptomsChanged = _phaseSymptomsChanged;
+
     setState(() {
       _saving = true;
       _saveError = null;
     });
 
     try {
-      await widget.onSave({
-        'date': DateTime(
-          widget.selectedDate.year,
-          widget.selectedDate.month,
-          widget.selectedDate.day,
-        ),
-        'period_flow': _selectedPeriodFlow,
-        'ovulation_test': _positiveOvulationTest,
-        'symptoms': _selectedSymptoms.toList(),
-        'other_symptoms': _otherSymptomsController.text.trim(),
-        'mood': _selectedMood,
-        'sleep': _sleepController.text.trim(),
-        'weight': _weightController.text.trim(),
-      });
+      if (periodDateChanged ||
+          medicationsChanged ||
+          phaseSymptomsChanged) {
+        await widget.onUpdatePatient({
+          if (periodDateChanged && periodDate != null)
+            'actual_period_date': formatIsoDate(periodDate),
+          if (medicationsChanged) 'medications': medications,
+          if (phaseSymptomsChanged) ...{
+            'categorized_symptoms': phaseSymptoms,
+            // Flat list kept for backwards compatibility, as in onboarding.
+            'selected_symptoms':
+            phaseSymptoms.values.expand((s) => s).toSet().toList(),
+          },
+        });
+        // If the daily log fails below, a retry won't resend these.
+        _savedPeriodDate = periodDate;
+        _savedMedications = jsonEncode(medications);
+        _savedPhaseSymptoms = jsonEncode(phaseSymptoms);
+      }
+
+      if (logChanged) {
+        await widget.onSave({
+          'date': DateTime(
+            widget.selectedDate.year,
+            widget.selectedDate.month,
+            widget.selectedDate.day,
+          ),
+          ...log,
+        });
+        _savedLog = _logSnapshot(log);
+      }
+
       if (mounted) Navigator.pop(context);
     } catch (e) {
       debugPrint('[DailyLogModalView] Save failed: $e');
@@ -265,6 +521,9 @@ class _DailyLogModalViewState extends State<DailyLogModalView> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    _buildSectionTitle('Actual Period Date'),
+                    _buildPeriodDateField(),
+                    const SizedBox(height: 24),
                     _buildSectionTitle('Period Flow'),
                     // Tap a selected option again to clear it.
                     _buildChips(
@@ -294,11 +553,17 @@ class _DailyLogModalViewState extends State<DailyLogModalView> {
                     const SizedBox(height: 16),
                     TextField(
                       controller: _otherSymptomsController,
+                      enabled: !_saving,
                       maxLines: 2,
                       decoration: _fieldDecoration(
                           label: 'Other Symptoms / Notes'),
                     ),
                     const SizedBox(height: 24),
+                    _buildSectionTitle('Usual Cycle Symptoms'),
+                    for (final category
+                    in OnboardingMenstrualCycleViewModel.categories)
+                      _buildPhaseSection(category),
+                    const SizedBox(height: 12),
                     _buildSectionTitle('Mood'),
                     _buildChips(
                       moods,
@@ -309,12 +574,15 @@ class _DailyLogModalViewState extends State<DailyLogModalView> {
                     Row(
                       children: [
                         _buildNumberField(
-                            'Sleep (hours)', _sleepController, '8'),
+                            'Sleep (hours)', _sleepController, 'e.g. 8'),
                         const SizedBox(width: 16),
                         _buildNumberField(
-                            'Weight (lbs)', _weightController, '140'),
+                            'Weight (lbs)', _weightController, 'e.g. 140'),
                       ],
                     ),
+                    const SizedBox(height: 24),
+                    _buildSectionTitle('Medications'),
+                    _buildMedicationTile(),
                     const SizedBox(height: 32),
                     if (_saveError != null) ...[
                       Text(_saveError!,
@@ -339,10 +607,14 @@ class _DailyLogModalViewState extends State<DailyLogModalView> {
                         const SizedBox(width: 12),
                         Expanded(
                           child: ElevatedButton(
-                            onPressed: _saving ? null : _handleSave,
+                            // A null callback disables the button.
+                            onPressed:
+                            _saving || !_hasChanges ? null : _handleSave,
                             style: ElevatedButton.styleFrom(
                               backgroundColor: AppColors.primaryTeal,
                               foregroundColor: Colors.white,
+                              disabledBackgroundColor: const Color(0xFFE0E0E0),
+                              disabledForegroundColor: const Color(0xFF9E9E9E),
                               padding:
                               const EdgeInsets.symmetric(vertical: 16),
                               shape: buttonShape,

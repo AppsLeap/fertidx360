@@ -39,7 +39,12 @@ class _CalendarContentState extends State<CalendarContent> {
       builder: (_) => DailyLogModalView(
         selectedDate: day,
         initialLog: _vm.logFor(day),
+        savedActualPeriodDate: parseDate(_vm.logFor(day)?['actual_period']),
+        predictedPeriodDate: _vm.nextPeriod,
+        initialMedications: _vm.medicationSchedules,
+        initialCategorizedSymptoms: _vm.usualSymptoms,
         onSave: _vm.saveLog,
+        onUpdatePatient: (changes) => _vm.updateFromDailyLog(day, changes),
       ),
     );
   }
@@ -65,6 +70,11 @@ class _CalendarContentState extends State<CalendarContent> {
                   children: [_summary(), _calendar(), _legend()],
                 ),
               ),
+              if (_vm.logsError != null)
+                TextButton(
+                  onPressed: _vm.load,
+                  child: Text('${_vm.logsError} Tap to retry.'),
+                ),
               _dayDetails(),
             ],
           ),
@@ -198,8 +208,12 @@ class _CalendarContentState extends State<CalendarContent> {
           Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              if (_vm.medicationsFor(day).isNotEmpty)
-                const Icon(Icons.medication, size: 11, color: _medicationColor),
+              // Solid: logged that day. Light: medication period.
+              if (_vm.takenOn(day).isNotEmpty)
+                const Icon(Icons.medication, size: 11, color: _medicationColor)
+              else if (_vm.medicationsFor(day).isNotEmpty)
+                Icon(Icons.medication,
+                    size: 11, color: _medicationColor.shade200),
               if (_vm.hasSymptoms(day))
                 Icon(Icons.circle, size: 7, color: AppColors.symptomsColor),
             ],
@@ -234,7 +248,10 @@ class _CalendarContentState extends State<CalendarContent> {
           _legendItem(Icons.circle, AppColors.ovulationColor, 'Ovulation'),
           _legendItem(
               Icons.circle, AppColors.symptomsColor, 'Symptoms logged'),
-          _legendItem(Icons.medication, _medicationColor, 'Medication'),
+          _legendItem(
+              Icons.medication, _medicationColor, 'Medication logged'),
+          _legendItem(Icons.medication, _medicationColor.shade200,
+              'Medication period'),
         ],
       ),
     );
@@ -243,10 +260,13 @@ class _CalendarContentState extends State<CalendarContent> {
   List<Widget> _loggedDetails(Map<String, dynamic> log) {
     String value(String key) => log[key]?.toString() ?? '';
     final symptoms = (log['symptoms'] as List? ?? const []).join(', ');
+    final actual = parseDate(log['actual_period']);
     final lines = [
+      if (actual != null) 'Actual period date: ${_shortDate(actual)}',
       if (value('period_flow').isNotEmpty)
         'Period flow: ${value('period_flow')}',
-      if (log['ovulation_test'] == true) 'Ovulation test: Positive',
+      if (value('ovulation_result').isNotEmpty)
+        'Ovulation test: ${value('ovulation_result')}',
       if (symptoms.isNotEmpty) 'Symptoms: $symptoms',
       if (value('other_symptoms').isNotEmpty)
         'Notes: ${value('other_symptoms')}',
@@ -264,7 +284,7 @@ class _CalendarContentState extends State<CalendarContent> {
   Widget _dayDetails() {
     final day = _vm.selectedDay;
     final index = _vm.cycleDayIndex(day);
-    final medications = _vm.medicationsFor(day);
+    final medications = _vm.takenOn(day);
     final symptoms = _vm.usualSymptomsFor(day);
     final log = _vm.logFor(day);
     final phase = switch (_vm.phaseFor(day)) {
@@ -294,7 +314,7 @@ class _CalendarContentState extends State<CalendarContent> {
             if (log != null) ..._loggedDetails(log),
             const SizedBox(height: 8),
             if (medications.isEmpty)
-              _text('No medication scheduled.')
+              _text('No medication logged.')
             else
               for (final m in medications)
                 ListTile(
@@ -319,7 +339,9 @@ class _CalendarContentState extends State<CalendarContent> {
             ],
             const SizedBox(height: 12),
             FilledButton(
-              onPressed: day.isAfter(_vm.today) ? null : _openDailyLog,
+              onPressed: day.isAfter(_vm.today) || log?['is_locked'] == true
+                  ? null
+                  : _openDailyLog,
               child: Text(log == null ? 'Log this day' : 'Edit log'),
             ),
           ],

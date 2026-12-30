@@ -136,8 +136,6 @@ class _MedicationCard extends StatelessWidget {
             const CircleAvatar(backgroundColor: Color(0xFFE5F3F0), child: Icon(Icons.medication, color: _teal)),
             const SizedBox(width: 12),
             Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(medication.name, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 16)), Text(medication.dosage, style: const TextStyle(color: Color(0xFF777777)))])),
-            IconButton(tooltip: 'Edit', onPressed: onEdit, icon: const Icon(Icons.edit_outlined, color: _teal)),
-            IconButton(tooltip: 'Delete', onPressed: onDelete, icon: const Icon(Icons.delete_outline, color: Colors.redAccent)),
           ]),
           const SizedBox(height: 12),
           _info(Icons.repeat, frequencyLabel(medication)),
@@ -257,6 +255,7 @@ class _MedicationEditorViewState extends State<MedicationEditorView> {
                   ),
 
                   // Dosage
+                  const SizedBox(height: 16),
                   TextFormField(
                     controller: _viewModel.dosageController,
                     onTap: () => _viewModel.errors.clear('dosage'),

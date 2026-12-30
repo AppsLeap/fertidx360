@@ -1,4 +1,3 @@
-
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -276,6 +275,38 @@ class ApiClient {
         patientData: patientData,
       );
     }
+  }
+
+  // --------------------------------------------------
+  // DAILY LOGS API
+  // --------------------------------------------------
+
+  /// [from] and [to] are yyyy-MM-dd.
+  static Future<Map<String, dynamic>> getDailyLogs({
+    required String idToken,
+    required String from,
+    required String to,
+  }) {
+    return _request(
+      method: 'GET',
+      uri: Uri.parse('$baseUrl/patient/daily-logs').replace(
+        queryParameters: {'from': from, 'to': to},
+      ),
+      idToken: idToken,
+    );
+  }
+
+  /// Creates or updates the log for `log['log_date']`.
+  static Future<Map<String, dynamic>> saveDailyLog({
+    required String idToken,
+    required Map<String, dynamic> log,
+  }) {
+    return _request(
+      method: 'POST',
+      uri: Uri.parse('$baseUrl/patient/daily-logs'),
+      idToken: idToken,
+      body: log,
+    );
   }
 
   // --------------------------------------------------
