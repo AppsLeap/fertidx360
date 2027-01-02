@@ -1,0 +1,592 @@
+import 'package:flutter/material.dart';
+import 'package:ferti_360/storage/storage.dart';
+
+// ============================================================
+// CYCLE CALCULATOR
+// ============================================================
+
+class CycleCalculator {
+  CycleCalculator._();
+
+  static const int _menstrualEnd = 5;
+  static const int _follicularEnd = 13;
+  static const int _ovulationEnd = 15;
+
+  static DateTime normalizeDate(DateTime date) {
+    return DateTime(date.year, date.month, date.day);
+  }
+
+  static int calculateCycleDay({
+    required DateTime firstDayOfPeriod,
+    required int cycleLength,
+  }) {
+    if (cycleLength <= 0) {
+      throw ArgumentError('Cycle length must be greater than zero.');
+    }
+
+    final DateTime today = normalizeDate(DateTime.now());
+    final DateTime startDate = normalizeDate(firstDayOfPeriod);
+
+    final int elapsedDays = today.difference(startDate).inDays;
+
+    if (elapsedDays < 0) {
+      return 1;
+    }
+
+    return elapsedDays + 1;
+  }
+
+  static DateTime calculateNextPeriod({
+    required DateTime firstDayOfPeriod,
+    required int cycleLength,
+  }) {
+    if (cycleLength <= 0) {
+      throw ArgumentError('Cycle length must be greater than zero.');
+    }
+
+    final DateTime startDate = normalizeDate(firstDayOfPeriod);
+
+    return startDate.add(Duration(days: cycleLength));
+  }
+
+  static String getPhase(int cycleDay) {
+    if (cycleDay <= _menstrualEnd) {
+      return 'Menstrual Phase';
+    }
+
+    if (cycleDay <= _follicularEnd) {
+      return 'Follicular Phase';
+    }
+
+    if (cycleDay <= _ovulationEnd) {
+      return 'Ovulation Phase';
+    }
+
+    return 'Luteal Phase';
+  }
+}
+
+// ============================================================
+// DASHBOARD CONTENT
+// ============================================================
+
+class DashboardContent extends StatefulWidget {
+  const DashboardContent({super.key});
+
+  @override
+  State<DashboardContent> createState() => _DashboardContentState();
+}
+
+class _DashboardContentState extends State<DashboardContent> {
+  final ScrollController _scrollController = ScrollController();
+
+  bool _isLoading = true;
+  String? _errorMessage;
+
+  int? _cycleLength;
+  int? _cycleDay;
+  DateTime? _nextPeriod;
+  String? _currentPhase;
+
+  void _log(String message) {
+    debugPrint('[DashboardContent] $message');
+  }
+
+  // ============================================================
+  // LOAD LOCALLY STORED PROFILE
+  // ============================================================
+
+  void _showError(String message) {
+    _log(message);
+    if (!mounted) return;
+    setState(() {
+      _errorMessage = message;
+      _isLoading = false;
+    });
+  }
+
+  Future<void> _loadProfileData() async {
+    try {
+      final Map<String, dynamic>? profileData = await Storage.getProfileData();
+
+      if (profileData == null) {
+        _showError('No saved profile data found.');
+        return;
+      }
+
+      final dynamic periodDateValue = profileData['first_day_of_period'];
+      final dynamic cycleLengthValue = profileData['cycle_length'];
+
+      if (periodDateValue == null || cycleLengthValue == null) {
+        _showError('Your period date or cycle length is missing.');
+        return;
+      }
+
+      final DateTime? periodDate =
+      DateTime.tryParse(periodDateValue.toString());
+      final int? cycleLength = int.tryParse(cycleLengthValue.toString());
+
+      if (periodDate == null || cycleLength == null) {
+        _showError('Unable to read your saved cycle data.');
+        return;
+      }
+
+      if (cycleLength <= 0) {
+        _showError('Invalid cycle length found in your profile.');
+        return;
+      }
+
+      final int cycleDay = CycleCalculator.calculateCycleDay(
+        firstDayOfPeriod: periodDate,
+        cycleLength: cycleLength,
+      );
+
+      final DateTime nextPeriod = CycleCalculator.calculateNextPeriod(
+        firstDayOfPeriod: periodDate,
+        cycleLength: cycleLength,
+      );
+
+      if (!mounted) return;
+
+      setState(() {
+        _cycleLength = cycleLength;
+        _cycleDay = cycleDay;
+        _nextPeriod = nextPeriod;
+        _currentPhase = CycleCalculator.getPhase(cycleDay);
+        _errorMessage = null;
+        _isLoading = false;
+      });
+    } catch (e, stackTrace) {
+      _log('Stack trace: $stackTrace');
+      _showError('Unable to load your dashboard.');
+    }
+  }
+
+  // ============================================================
+  // HELPERS
+  // ============================================================
+
+  String _formatDate(DateTime date) {
+    const List<String> months = [
+      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+    ];
+
+    return '${months[date.month - 1]} ${date.day}';
+  }
+
+  void _showPremiumMessage() {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Premium feature coming soon!'),
+        backgroundColor: Color(0xFF5DADA4),
+      ),
+    );
+  }
+
+  // ============================================================
+  // LIFECYCLE
+  // ============================================================
+
+  @override
+  void initState() {
+    super.initState();
+    _loadProfileData();
+    Storage.profileVersion.addListener(_loadProfileData);
+  }
+
+  @override
+  void dispose() {
+    Storage.profileVersion.removeListener(_loadProfileData);
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  // ============================================================
+  // UI
+  // ============================================================
+
+  Widget _buildLoadingView() {
+    return const Center(
+      child: CircularProgressIndicator(
+        color: Color(0xFF5DADA4),
+      ),
+    );
+  }
+
+  Widget _buildErrorView() {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(
+              Icons.error_outline,
+              size: 48,
+              color: Color(0xFFE878B4),
+            ),
+            const SizedBox(height: 16),
+            Text(
+              _errorMessage ?? 'Something went wrong.',
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 16,
+                color: Color(0xFF2D2D2D),
+              ),
+            ),
+            const SizedBox(height: 20),
+            ElevatedButton(
+              onPressed: () {
+                setState(() {
+                  _isLoading = true;
+                  _errorMessage = null;
+                });
+                _loadProfileData();
+              },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF5DADA4),
+                foregroundColor: Colors.white,
+              ),
+              child: const Text('Retry'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCycleDayCard() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(24),
+      decoration: BoxDecoration(
+        color: const Color(0xFF5DADA4),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Column(
+        children: [
+          const Text(
+            'CYCLE DAY',
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: Colors.white,
+              letterSpacing: 1.2,
+            ),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            '$_cycleDay',
+            style: const TextStyle(
+              fontSize: 80,
+              fontWeight: FontWeight.w700,
+              color: Colors.white,
+              height: 1,
+            ),
+          ),
+          const SizedBox(height: 16),
+          Container(
+            padding: const EdgeInsets.symmetric(
+              horizontal: 20,
+              vertical: 8,
+            ),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.25),
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: Text(
+              _currentPhase!,
+              style: const TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
+                color: Colors.white,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildNextPeriodCard() {
+    final DateTime today = CycleCalculator.normalizeDate(DateTime.now());
+    final DateTime expectedDate =
+    CycleCalculator.normalizeDate(_nextPeriod!);
+    final int daysOverdue = today.difference(expectedDate).inDays;
+
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: const Color(0xFFFFF5F9),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: const Color(0xFFFFE5EF),
+            width: 1,
+          ),
+        ),
+        child: Column(
+          children: [
+            const Icon(
+              Icons.calendar_today,
+              color: Color(0xFFE878B4),
+              size: 32,
+            ),
+            const SizedBox(height: 12),
+            const Text(
+              'Predicted\nNext Period',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 12,
+                color: Color(0xFF7A7A7A),
+                height: 1.3,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              _formatDate(_nextPeriod!),
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w700,
+                color: Color(0xFF2D2D2D),
+              ),
+            ),
+            // Show overdue information
+            if (daysOverdue > 0) ...[
+              const SizedBox(height: 12),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 8,
+                  vertical: 10,
+                ),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFFE5E5),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Column(
+                  children: [
+                    const SizedBox(height: 4),
+                    Text(
+                      '$daysOverdue days Delayed',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFFD9534F),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCycleLengthCard() {
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: const Color(0xFFF0FFFE),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: const Color(0xFFD4F5F3),
+            width: 1,
+          ),
+        ),
+        child: Column(
+          children: [
+            const Icon(
+              Icons.refresh,
+              color: Color(0xFF5DADA4),
+              size: 32,
+            ),
+            const SizedBox(height: 12),
+            const Text(
+              'Avg.\nCycle\nLength',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 12,
+                color: Color(0xFF7A7A7A),
+                height: 1.3,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              '$_cycleLength',
+              style: const TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w700,
+                color: Color(0xFF2D2D2D),
+              ),
+            ),
+            const Text(
+              'Days',
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
+                color: Color(0xFF2D2D2D),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildAIInsightsCard() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFAFAF8),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: const Color(0xFFE8E8E3),
+          width: 1,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Flexible(
+                child: Text(
+                  'AI-Powered Insights',
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF2D2D2D),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 4,
+                ),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFFF9E6),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: const Color(0xFFFFD700),
+                    width: 1,
+                  ),
+                ),
+                child: const Text(
+                  'PREMIUM',
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFFD4A017),
+                    letterSpacing: 0.5,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          const Text(
+            'Get personalized insights based on your logged data '
+                'using our advanced AI engine.',
+            style: TextStyle(
+              fontSize: 14,
+              color: Color(0xFF7A7A7A),
+              height: 1.5,
+            ),
+          ),
+          const SizedBox(height: 16),
+          SizedBox(
+            width: double.infinity,
+            child: ElevatedButton.icon(
+              onPressed: _showPremiumMessage,
+              icon: const Icon(
+                Icons.auto_awesome,
+                size: 18,
+              ),
+              label: const Text(
+                'Unlock AI Insights',
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF5DADA4),
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                elevation: 0,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDashboard() {
+    return Scrollbar(
+      controller: _scrollController,
+      thumbVisibility: false,
+      thickness: 4,
+      radius: const Radius.circular(2),
+      child: SingleChildScrollView(
+        controller: _scrollController,
+        child: Container(
+          color: Colors.white,
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Your Daily Snapshot',
+                style: TextStyle(
+                  fontSize: 24,
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFF2D2D2D),
+                ),
+              ),
+              const SizedBox(height: 20),
+              _buildCycleDayCard(),
+              const SizedBox(height: 20),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _buildNextPeriodCard(),
+                  const SizedBox(width: 16),
+                  _buildCycleLengthCard(),
+                ],
+              ),
+              const SizedBox(height: 24),
+              _buildAIInsightsCard(),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_isLoading) {
+      return _buildLoadingView();
+    }
+
+    if (_errorMessage != null) {
+      return _buildErrorView();
+    }
+
+    return _buildDashboard();
+  }
+}

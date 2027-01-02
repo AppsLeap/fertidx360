@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-
 import 'onboarding_age_view.dart';
 
 class OnboardingView extends StatelessWidget {
